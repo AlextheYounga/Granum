@@ -1,84 +1,108 @@
-# Granum — Discrete Mathematics Verification Kernel & Language
+# Granum
 
-**Granum** is a deterministic, zero-float, finite-certificate verification kernel—and evolving formal language—for **discrete, explicit-grain, rational mathematics**, written in zero-dependency Rust (`#![forbid(unsafe_code)]`).
+**A deterministic, zero-float verification kernel—and evolving formal language—for discrete, explicit-grain, rational mathematics.**
 
-Granum sits in the gap between heavyweight general-purpose proof assistants (Lean, Rocq/Coq, Isabelle) on one side and informal floating-point scientific scripts on the other.
-
----
-
-## Big Picture
-
-Most mainstream proof assistants are built on foundations that accommodate completed infinities, uncomputable real numbers, and impredicative higher-order logic. Even when classical axioms are omitted, their trusted kernels still bake in completed infinite function spaces, infinitary inductive types, abstract quotients, and proof erasure.
-
-Granum explores a different foundation:
-
-- **Every quantity has a declared base unit (*grain*), measure *kind*, and explicit finite bound (*width*).** There are no bare, infinitely divisible magnitudes, no floating-point approximations, and no root extraction (`sqrt` is structurally omitted).
-- **Exact arithmetic and finitary algebra.** Rationals (`Rat`) are concrete reduced pairs backed by zero-dependency 1024-bit finite `BigInt`s with verified nonzero denominators; modular arithmetic (`Z/n`) requires explicit inverse witnesses; polynomial identities and sum-of-squares certificates are checked algebraically.
-- **Sealed finite structures.** Finite partial orders, strict orders, 2D orders, permutations, and finite fields can only be constructed by passing explicit finite checks (`refl`, `antisym`, `trans`, `irrefl`, `perm`).
-- **Explicit separation of exact values and estimates (`Est[τ]`).** Estimates must carry declared error bounds from a sealed registry (`RegCert`), cannot coerce to exact values or use `=`, and compare via root-free, exact squared-rational three-valued tests (`True | False | Undetermined`).
-- **Small enough to audit.** The trusted kernel core (`rust/src/kernel/`) is ~3,689 lines of pure, safe Rust with zero external crates.
-
-For a deeper explanation of the underlying philosophy—and a technical breakdown of why we chose not to build on Lean 4's C++ kernel—see [WHY_NOT_LEAN.md](WHY_NOT_LEAN.md).
+Granum sits in the space between heavyweight general-purpose proof assistants (Lean, Rocq/Coq, Isabelle) on one side and informal floating-point scientific code on the other. Written in zero-dependency, memory-safe Rust (`#![forbid(unsafe_code)]`), it verifies exact algebraic, geometric, combinatorial, and discrete-process claims using finite certificates—with no floating-point arithmetic, no real numbers, no square roots, and no completed infinities.
 
 ---
 
-## Where Granum Can Be Helpful
+## Why Granum Exists
 
-Granum is built for researchers who want deterministic, auditable verification without either floating-point drift or the overhead of a general-purpose interactive proof assistant:
+Most scientific software silently rounds numbers into floating-point approximations, quietly mixes incompatible quantities, and treats noisy statistical estimates as if they were exact facts. Most formal proof assistants eliminate rounding errors, but do so atop classical set theory or infinitary type theories built around the continuum.
 
-- **Discrete & rational mathematics:** exact rational algebra, polynomial identities, sum-of-squares (SOS) certificates, modular arithmetic, and rational trigonometry / chromogeometry with zero real-number or floating-point assumptions.
-- **Discrete physics & causal set theory:** verifying finite partial orders, 2D orders, sequential growth rules, and discrete invariants or estimators with explicit, root-free error bounds.
-- **Verified scientific computing, metrology & uncertainty quantification:** enforcing a type-level boundary (`Est[τ]` + `RegCert`) between exact algebraic quantities, certified error bounds, and uncertified statistical dispersion.
-- **Neuro-symbolic math & AI-assisted verification oracles:** separating untrusted search (LLMs, RL agents, computer algebra systems) from a fast, deterministic, closed-schema JSON certificate checker with structured failure diagnostics.
-- **Constructive foundations, bounded arithmetic & hardware datapaths:** an executable software testbed for finitist mathematics (in the spirit of Primitive Recursive Arithmetic) without completed infinities, as well as fixed-point FPGA/ASIC datapath verification where syntactic bit-width growth proves zero-overflow accumulators without floats.
+Granum takes a different starting point: **mathematics built from finite, indivisible grains and exact rational ratios.**
 
----
+In practice, four everyday failure modes are ruled out by construction:
 
-## Where We Are & Where We're Going
+- **No floating-point drift.** Decimal literals like `0.5` are rejected by the lexer (`FloatLiteral`). Exact fractions are written as reduced integer pairs (`1/2`) backed by finite 1024-bit exact integers.
+- **No silent mixing of incompatible measurements.** Every dimensional quantity carries an explicit **grain** (such as `px`, `px/2`, or `px^2`), a **measure kind** (such as `axis`, `path`, or blue/red/green quadrance `quad_b`/`quad_r`/`quad_g`), and a finite **width**. Adding a Euclidean quadrance (`Q_b`) to a taxicab lattice path (`path`) is rejected as `KindMismatch`; adding `px` to `px/2` is rejected as `GrainMismatch` unless you explicitly call `regrain`.
+- **No silent overflow or unverified division.** Integer widths grow syntactically (`+` widens by 1 bit, `×` adds widths) and narrowing is an explicit, fallible operation (`Overflow`). Division requires a verified nonzero proof (`NonZero` / `NZ` derivation) or, in modular rings `Z/n`, a multiplied-out inverse witness (`a · u ≡ 1 (mod n)`).
+- **No mistaking estimates for exact facts.** Statistical or approximate quantities live in a quarantined type `Est[τ]`. An estimate cannot be compared with exact `=` or coerced to an exact value (`EstimateAsExact`). Comparisons (`le`, `lt`, `eq`) require a certified bound—an explicit rational interval `[lo, hi]` or a registry-sealed half-width (`RegCert`)—and return one of three outcomes: **True**, **False**, or **Undetermined** (via exact, square-root-free squared-rational tests). `Undetermined` never passes a claim.
 
-**Today (`v0.2`)**, Granum is a deterministic verification kernel (`granum_kernel`) and closed-schema JSON claim/certificate checker (`granum_check`).
-
-**Longer term**, we are building Granum into a full formal language and verification system—adding a human-readable surface syntax and a total core language so researchers can write definitions, discrete structures, and proofs directly inside Granum rather than authoring JSON certificates.
+For the deeper philosophical case—and a line-by-line technical analysis of why Granum is not built on Lean 4's kernel—see [WHY_NOT_LEAN.md](WHY_NOT_LEAN.md).
 
 ---
 
-## What Is Included (`v0.2`)
+## What Granum Checks Today (`v0.2`)
 
-- **Trusted kernel (`rust/src/kernel/`):** 1024-bit finite `BigInt` (`bigint`), bounded naturals and integers (`scalar`), base-unit grains (`grain`), length/measure kinds (`measure`), finite sets and multisets (`finset`, `multiset`), finite relations and sealed orders (`relation`, `order`), prime fields (`fp`), bounded processes with invariants and bounded liveness (`process`), bounded estimates (`estimate`), and typed error codes (`error`).
-- **Exact math library (`rust/src/library/`):** `BigInt`-backed reduced rationals (`rat`), modular arithmetic with unit witnesses (`zmod`), chromogeometry / rational trigonometry (`chromo`), univariate and multivariate polynomials + SOS checking (`poly`, `mpoly`), prime certificates (`primes`), order utilities (`orders`), estimate registry & root-free three-valued comparisons (`estreg`, `estcmp`), and sequential causal-set growth (`growth`).
-- **Single-claim CLI (`granum_check`):** reads a JSON claim from a file or stdin and prints a one-line JSON verdict (`pass`, `reject`, `undetermined`, `skip`, `format_error`, or `internal_error`) with exact error tags and `"kernel": "granum v0.2"`.
-- **Conformance suites (`tests/`):** two independent test suites covering rational geometry / polynomial algebra (`tests/wildberger_suite.json`) and finite orders / causal sets (`tests/causal_sets/causal_set_suite.json`).
-- **Specifications & schemas (`docs/`, `schemas/`):** the frozen kernel spec, v0.2 addendum, closed JSON schemas, console grammar draft, and a transparent audit of which rules Rust enforces at compile time versus runtime (`docs/NOT_ENFORCED.md`).
+Granum `v0.2` ships as a Rust reference library (`granum_kernel`) and a single-claim JSON certificate verifier (`granum_check`).
+
+| Domain | What is verified |
+|---|---|
+| **Scalars, grains & kinds** | Bounded `Z[w]@g` and `N[w]@g`, free-abelian grains with `regrain`/`divmod`, kinded measures (`axis`, `path`, `Q_b`, `Q_r`, `Q_g`) with kind checked before grain, zero `sqrt`. |
+| **Exact rational & modular algebra** | 1024-bit `BigInt`-backed reduced rationals (`Rat`), prime fields `F[p]`, composite modular rings `Z/n` with checked inverse witnesses, univariate polynumbers & truncated formal power series (`scomp`, `sinv`). |
+| **Symbolic identities & inequalities** | Multivariate rational-function `identity` checks over `Q[vars]` (with `nonzero` derivations and multiplied-out `factorization` certificates), sum-of-squares (`sos` / `sos_multi`) certificates, and exhaustive integer-box `grid` checks with first-counterexample reporting. |
+| **Rational geometry & chromogeometry** | Blue, red, green, and hyperbolic/projective quadrances and spreads (`Q_b`/`Q_r`/`Q_g`, `s_b`/`s_r`/`s_g`, `q_h`/`S_h`, `sline_*`, `join`) with explicit `NullLine`/`NullPoint` checks. |
+| **Sealed finite orders & causal sets** | Certified `Perm[n]`, reflexive `Order[n]` (`POCert`), strict `StrictOrder[n]` (`SPOCert`), `Order2D[n]`, explicit `to_strict`/`to_reflexive`/`conv_pair` round-trips, heights, widths, linear extensions, automorphism certificates, Benincasa–Dowker actions, and Rideout–Sorkin sequential growth. |
+| **Bounded processes** | Total step relations `S × I → S × (O + Widen + Halt)`, input preconditions (`PreconditionFails`), inductive and exhaustive invariants (`InvariantFails`), and bounded liveness (`live{within, ...}`). Unbounded liveness is rejected (`UnboundedLiveness`). |
+| **Quarantined estimates (`Est[τ]`)** | Three-valued root-free comparisons (`le`, `lt`, `eq`) over intervals and sealed registry estimators (`RegCert`), separating exact invariants from statistical dispersion (such as Bernoulli variance `r(1 − r)`). |
+
+Every failure maps to one of **23 typed kernel error codes** (plus **16 mandatory `CertificateInvalid` detail tags** with no catch-all tag) or a distinct `FormatError` for malformed claims.
+
+---
+
+## Where Granum Can Be Useful
+
+Granum is designed to be practical even for researchers who do not share a strictly finitist philosophy:
+
+- **Discrete Quantum Gravity & Causal Set Theory:** Exact verification of finite poset combinatorics, Rideout–Sorkin discrete general covariance, Benincasa–Dowker actions, and sequential growth invariants—while enforcing a hard type boundary between exact poset counts and statistical dimension estimators (e.g., Myrheim–Meyer).
+- **Verified Scientific Computing & Uncertainty Quantification:** A standalone type discipline (`Est[τ]` + `RegCert` + three-valued root-free comparisons) that prevents statistical dispersion (like variance) from being silently substituted for a certified error bound.
+- **Neuro-Symbolic Math & AI Verification Oracles:** Granum strictly separates untrusted search (LLMs, CAS tools, SOS solvers, prime/witness generators) from a fast, deterministic, closed-schema JSON verifier that returns structured failure diagnostics (`CertificateInvalid[ident]`, `KindMismatch[order.R]`, first failing grid point).
+- **Exact Discrete Geometry & Quantized Hardware Datapaths:** Floating-point-free rational trigonometry and chromogeometry, plus syntactic bit-width growth that directly models zero-overflow fixed-point and low-bit FPGA/ASIC accumulators.
+- **Constructive Foundations & Executable Bounded Arithmetic:** A concrete software testbed for finitary mathematics in the spirit of Skolem's Primitive Recursive Arithmetic (PRA), exploring how much geometry, algebra, and discrete physics can be formalized cleanly without completed infinities.
 
 ---
 
 ## Quick Start
 
-Requires Rust 1.85+ (no external crate downloads required).
+Requires **Rust 1.85+**. Granum has **zero external crate dependencies**—no network access is needed to build or test.
 
 ```sh
 cd rust
 
-# Run the full unit, integration, doc-test, and conformance suites
+# Run all unit, integration, doc-test, and conformance suites
 cargo test --release
 
-# Verify strict lints (no unsafe, no floats, no unchecked arithmetic)
+# Verify strict static lints (no unsafe, no floats, no unchecked arithmetic)
 cargo clippy --all-targets
 
-# Build the single-claim CLI checker
+# Build the single-claim CLI verifier
 cargo build --release --bin granum_check
 ```
 
-See [docs/USAGE_granum_check.md](docs/USAGE_granum_check.md) for examples of passing individual claims to `granum_check`.
+### Checking a single claim
+
+`granum_check` reads one `v0.2` JSON claim from a file or stdin and emits a single-line JSON verdict (`pass`, `reject`, `undetermined`, `skip`, `format_error`, or `internal_error`):
+
+```sh
+./target/release/granum_check claim.json
+./target/release/granum_check < claim.json
+./target/release/granum_check --suite causal claim.json
+```
+
+**Exit codes:** `0` judged (`pass`/`reject`/`undetermined`), `2` malformed JSON or schema (`format_error`), `3` unsupported (`skip`), `4` unexpected (`internal_error`). See [docs/USAGE_granum_check.md](docs/USAGE_granum_check.md) for output schema details and worked examples.
 
 ---
 
-## Honest Caveats (`v0.2` Status)
+## Architecture, TCB & Honest Status (`v0.2`)
 
-1. **No parser for the surface syntax yet.** Claims are currently passed as closed-schema JSON certificates or constructed in Rust. A draft human-readable grammar is in [docs/CONSOLE_GRAMMAR.md](docs/CONSOLE_GRAMMAR.md).
-2. **Runtime enforcement in Rust.** Because `granum_kernel` is a Rust library rather than a standalone compiler, widths, grains, and kinds are checked at runtime, and Rust cannot statically prevent downstream user code from importing floats or writing non-terminating process steps. Every gap is documented in [docs/NOT_ENFORCED.md](docs/NOT_ENFORCED.md).
-3. **128-bit ceiling on `Z[w]`/`N[w]` scalars.** While `Rat` and symbolic polynomials now run on 1024-bit finite `BigInt`s, kernel `Z[w]`/`N[w]` scalars still cap at `MAX_WIDTH = 128`; suite claims requiring scalar widths above 128 bits explicitly report `SKIP` rather than silently truncating.
-4. **General symbolic proofs.** `v0.2` checks concrete finite certificates and polynomial identities; user-defined inductive structures and quantifier-free induction are planned for `v1.0`.
+It helps to separate **implementation language** from **object language**: Rust is the fast, memory-safe systems language executing Granum's verifier today, while Granum's long-term goal is a standalone surface syntax and total core language compiling down to this kernel.
+
+### Current Limitations (Prototype Caveats)
+
+1. **JSON certificate interface today.** Human-readable syntax is drafted in [docs/CONSOLE_GRAMMAR.md](docs/CONSOLE_GRAMMAR.md), but a parser is not yet wired up; claims are currently submitted as closed-schema JSON or constructed in Rust.
+2. **Runtime enforcement in Rust.** Because `granum_kernel` is currently a Rust library rather than a standalone compiler, widths, grains, and kinds are checked at runtime, and Rust cannot statically prevent downstream user crates from importing floats or writing non-terminating step functions. Every compile-time vs. runtime/convention boundary is audited in [docs/NOT_ENFORCED.md](docs/NOT_ENFORCED.md).
+3. **Scalar vs. rational bit ceilings.** `Rat` and symbolic polynomials run on stack-allocated 1024-bit finite `BigInt`s, while kernel `Z[w]`/`N[w]` scalars still cap at `MAX_WIDTH = 128` in `v0.2`. Claims exceeding these explicit finite ceilings report `Overflow` or `SKIP` rather than silently truncating.
+4. **Closed-menu verifier vs. full foundational language.** `v0.2` verifies concrete finite certificates, polynomial identities, SOS bounds, and bounded processes using built-in registries. A static elaborator for the `fold`-only total core language ([docs/KERNEL_SPEC_v0.1.1.md](docs/KERNEL_SPEC_v0.1.1.md) §2.5) and user-defined inductive structures / quantifier-free induction (§10 Q3) are planned for future milestones.
+
+### Trusted Computing Base (`v0.2`)
+
+We measure the full end-to-end TCB of `granum_check`—not just the lowest-level data types:
+
+- **Core kernel primitives (`rust/src/kernel/`):** `3,770` lines (including the zero-dependency 1024-bit `BigInt` module)
+- **Exact math & certificate library (`rust/src/library/`):** `3,480` lines (`Rat`, `mpoly`, `chromo`, `orders`, `estcmp`, `estreg`, `growth`, `zmod`, `primes`)
+- **JSON claim checker, semantic router & CLI (`rust/src/checker/`, `format.rs`, `lib.rs`, `granum_check.rs`):** `5,998` lines
+- **Total end-to-end `granum_check` TCB:** **`13,248` lines** of zero-dependency, `#![forbid(unsafe_code)]`, float-free Rust.
 
 ---
 
@@ -88,19 +112,21 @@ See [docs/USAGE_granum_check.md](docs/USAGE_granum_check.md) for examples of pas
 .
 ├── README.md
 ├── WHY_NOT_LEAN.md                         # Philosophy & technical comparison with Lean 4
+├── LICENSE-MIT                             # MIT license text
+├── LICENSE-APACHE                          # Apache-2.0 license text
 ├── docs/
 │   ├── KERNEL_SPEC_v0.1.1.md               # Core kernel specification
-│   ├── KERNEL_SPEC_v0.2_ADDENDUM.md        # v0.2 specification updates
-│   ├── NOT_ENFORCED.md                     # Compile-time vs. runtime enforcement audit
-│   ├── USAGE_granum_check.md               # CLI checker usage guide
-│   └── CONSOLE_GRAMMAR.md                  # Draft surface grammar
+│   ├── KERNEL_SPEC_v0.2_ADDENDUM.md        # v0.2 addendum (A1 paths, Est comparisons)
+│   ├── NOT_ENFORCED.md                     # Audit of compile-time vs. runtime enforcement
+│   ├── USAGE_granum_check.md               # CLI checker usage & verdict format
+│   └── CONSOLE_GRAMMAR.md                  # Draft human-readable console grammar
 ├── rust/
-│   ├── Cargo.toml                          # Zero-dependency crate (`granum_kernel`), strict lints
-│   ├── src/kernel/                         # Trusted core (~3,689 lines, incl. 1024-bit BigInt)
-│   ├── src/library/                        # Rationals, polynomials, chromogeometry, growth
+│   ├── Cargo.toml                          # Zero-dependency `granum_kernel` crate & lints
+│   ├── src/kernel/                         # Trusted core primitives (incl. 1024-bit BigInt)
+│   ├── src/library/                        # Rationals, polynomials, chromogeometry, orders, Est
 │   ├── src/checker/                        # Unified JSON claim checker & semantic router
 │   ├── src/bin/granum_check.rs             # Single-claim CLI verifier
-│   └── tests/                              # Conformance & format-rule test runners
+│   └── tests/                              # Conformance & format-rule test wrappers
 ├── schemas/
 │   ├── envelope_and_algebra.schema.json    # Closed v0.2 JSON schema (envelope & algebra)
 │   └── causal.schema.json                  # Closed v0.2 JSON schema (orders & causal sets)
@@ -109,9 +135,8 @@ See [docs/USAGE_granum_check.md](docs/USAGE_granum_check.md) for examples of pas
     └── causal_sets/causal_set_suite.json   # Finite orders & causal-set conformance suite
 ```
 
-### Trusted Computing Base (`v0.2`)
+---
 
-- Core kernel primitives (`rust/src/kernel/`): `3,689` lines (including the 1024-bit finite `BigInt` module)
-- Arithmetic & certificate library (`rust/src/library/`): `3,480` lines
-- Unified JSON claim checker & CLI (`rust/src/checker/`, `rust/src/format.rs`, `rust/src/lib.rs`, `rust/src/bin/granum_check.rs`): `5,921` lines
-- **Total end-to-end `granum_check` TCB:** `13,090` lines of zero-dependency, `#![forbid(unsafe_code)]`, float-free Rust (target architecture: sub-3,000-line uniform trusted kernel).
+## License
+
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
