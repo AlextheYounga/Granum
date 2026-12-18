@@ -36,6 +36,12 @@ cast_possible_wrap = "deny"
 cast_sign_loss = "deny"
 cast_precision_loss = "deny"
 disallowed_types = "deny"
+# Size/complexity thresholds live in clippy.toml (60 lines, cognitive 15, 4 args).
+# Warn, not deny: the checker dispatchers and a few kernel algorithms exceed
+# them today; splitting those is architectural follow-up (see README "Linting").
+too_many_lines = "warn"
+cognitive_complexity = "warn"
+too_many_arguments = "warn"
 # Spec names / deliberate API shape:
 # arithmetic methods return Result, so they intentionally do NOT implement std::ops.
 should_implement_trait = "allow"
