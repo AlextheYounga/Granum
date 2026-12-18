@@ -22,18 +22,21 @@ For a deeper explanation of the underlying philosophy—and a technical breakdow
 
 ---
 
-## Where We Are (v0.2) vs. Where We're Going (v1.0)
+## Where Granum Can Be Helpful
 
-**Today (v0.2)**, Granum is a **certified verification kernel and closed-schema JSON claim/certificate checker** (`granum_kernel` + `granum_check`). **By v1.0**, Granum is designed to become a **full finitist formal language and verification system**—where users write readable `.grn` definitions and proofs directly rather than authoring JSON certificates against hardcoded Rust registries.
+Granum is built for researchers who want deterministic, auditable verification without either floating-point drift or the overhead of a general-purpose interactive proof assistant:
 
-| Dimension | Where We Are (`v0.2` — Current) | Where We're Going (`v0.3 → v1.0`) |
-| --- | --- | --- |
-| **System role** | Deterministic verification kernel & closed-schema JSON certificate checker (`granum_check`). | Full formal language and verification system (surface syntax + total core + checker). |
-| **Surface syntax** | Structured JSON claims/certificates or direct Rust API calls (draft grammar in [docs/CONSOLE_GRAMMAR.md](docs/CONSOLE_GRAMMAR.md)). | Human-readable `.grn` surface syntax with parser, formatter, and interactive REPL. |
-| **Finite integer backing** | Zero-dependency 1024-bit finite `BigInt` backs `Rat`, `mpoly`, SOS checks, and causal-set weights; kernel scalars (`Z[w]`/`N[w]`) still cap at `MAX_WIDTH = 128` (`width > 128` claims report `SKIP`). | Lift `Z[w]`/`N[w]` onto `BigInt` so all kernel scalars share arbitrary declared finite widths with zero silent truncation. |
-| **Proofs & extensibility** | Concrete finite certificates, polynomial identities, SOS certificates, and bounded process traces checked against built-in registries. | Fold-based total core language (§2.5) and quantifier-free induction (§10 Q3) so users define new structures, orders, and estimators inside Granum itself. |
-| **Quantized / hardware datapaths** | Syntactic width growth proves zero silent overflow in exact integer/ternary accumulators; narrowing is an explicit `Overflow` event. | Certified narrowing operators (shift, clip, round) paired with `Est[τ]` error bounds for fixed-point FPGA/ASIC and quantized/ternary ML datapaths. |
-| **Verification & tooling** | Rust reference kernel + `granum_check` single-claim CLI (`89/89` Cargo tests; `0` conformance failures). | Independent Python reference checker for dual-implementation conformance, plus streaming batch oracle mode for neuro-symbolic proposer–verifier loops. |
+- **Discrete & rational mathematics:** exact rational algebra, polynomial identities, sum-of-squares (SOS) certificates, modular arithmetic, and rational trigonometry / chromogeometry with zero real-number or floating-point assumptions.
+- **Discrete physics & causal set theory:** verifying finite partial orders, 2D orders, sequential growth rules, and discrete invariants or estimators with explicit, root-free error bounds.
+- **Exact, reproducible computational checking:** finite-certificate verification for discrete models, bounded processes, and exact numerical checks where every unit (*grain*), finite bound (*width*), and approximation (`Est[τ]`) must be explicit and auditable.
+
+---
+
+## Where We Are & Where We're Going
+
+**Today (`v0.2`)**, Granum is a deterministic verification kernel (`granum_kernel`) and closed-schema JSON claim/certificate checker (`granum_check`).
+
+**Longer term**, we are building Granum into a full formal language and verification system—adding a human-readable surface syntax and a total core language so researchers can write definitions, discrete structures, and proofs directly inside Granum rather than authoring JSON certificates.
 
 ---
 
