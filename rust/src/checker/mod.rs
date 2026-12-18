@@ -285,17 +285,8 @@ fn judge_v03(e: &J, payload: &J) -> Out {
 // ----------------------------------------------------------------------------- semantic routing (§4.1)
 
 /// Semantic `check` keys used exclusively by the causal-set half.
-const CAUSAL_KEYS: &[&str] = &[
-    "model",
-    "growth",
-    "dynamics",
-    "measure",
-    "expect_est",
-    "expect_exact",
-    "tags",
-    "expect_class",
-    "covariant_form",
-];
+const CAUSAL_KEYS: &[&str] =
+    &["model", "growth", "dynamics", "measure", "expect_est", "expect_exact", "tags", "expect_class", "covariant_form"];
 
 /// Expression built-ins used exclusively by the causal-set half.
 const CAUSAL_FNS: &[&str] = &[
@@ -386,10 +377,7 @@ fn has_causal_call(s: &str) -> bool {
     while let Some(&b) = bytes.get(i) {
         if b.is_ascii_alphabetic() || b == b'_' {
             let st = i;
-            while bytes
-                .get(i)
-                .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
-            {
+            while bytes.get(i).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
                 i = i.saturating_add(1);
             }
             let name = s.get(st..i).unwrap_or("");
@@ -459,7 +447,9 @@ pub fn judge_claim_text(text: &str, explicit_half: Option<SuiteHalf>) -> Out {
     if v03::is_v03(payload) {
         let id = e.get("id").map(|i| i.str().to_string()).filter(|s| !s.is_empty());
         let judged = catch_unwind(AssertUnwindSafe(|| with_spec(SpecMode::V02, || judge_v03(&e, payload))));
-        let mut o = judged.unwrap_or_else(|p| Out::new("internal_error", format!("internal checker panic: {}", panic_text(p.as_ref()))));
+        let mut o = judged.unwrap_or_else(|p| {
+            Out::new("internal_error", format!("internal checker panic: {}", panic_text(p.as_ref())))
+        });
         o.id = id;
         o.suite = Some(explicit_half.unwrap_or(SuiteHalf::Wildberger));
         return o;
@@ -472,7 +462,8 @@ pub fn judge_claim_text(text: &str, explicit_half: Option<SuiteHalf>) -> Out {
             SuiteHalf::Causal => judge_causal(&e),
         })
     }));
-    let mut o = judged.unwrap_or_else(|p| Out::new("internal_error", format!("internal checker panic: {}", panic_text(p.as_ref()))));
+    let mut o = judged
+        .unwrap_or_else(|p| Out::new("internal_error", format!("internal checker panic: {}", panic_text(p.as_ref()))));
     o.id = id;
     o.suite = Some(half);
     o

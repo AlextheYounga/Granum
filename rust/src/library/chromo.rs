@@ -75,10 +75,7 @@ fn nonzero<F: ExactField>(x: F, code: ErrorCode, what: &str) -> KResult<NonZero<
 
 fn check_dim<F>(v: &[F], expected: usize, what: &str) -> KResult<()> {
     if v.len() != expected {
-        return err(
-            ErrorCode::WidthMismatch,
-            format!("{what}: expected vector length {expected}, got {}", v.len()),
-        );
+        return err(ErrorCode::WidthMismatch, format!("{what}: expected vector length {expected}, got {}", v.len()));
     }
     Ok(())
 }
@@ -92,10 +89,7 @@ fn check_symmetric_matrix<F: ExactField>(m: &[Vec<F>], dim: usize) -> KResult<()
     }
     for (i, row) in m.iter().enumerate() {
         if row.len() != dim {
-            return err(
-                ErrorCode::WidthMismatch,
-                format!("matrix form row {i} length {}, expected {dim}", row.len()),
-            );
+            return err(ErrorCode::WidthMismatch, format!("matrix form row {i} length {}, expected {dim}", row.len()));
         }
     }
     for i in 0..dim {
@@ -107,10 +101,7 @@ fn check_symmetric_matrix<F: ExactField>(m: &[Vec<F>], dim: usize) -> KResult<()
                 return err(ErrorCode::WidthMismatch, "matrix index out of range");
             };
             if !mij.eq_exact(mji) {
-                return err(
-                    ErrorCode::NotCanonical,
-                    format!("matrix form is not symmetric at ({i},{j})"),
-                );
+                return err(ErrorCode::NotCanonical, format!("matrix form is not symmetric at ({i},{j})"));
             }
         }
     }
@@ -277,7 +268,6 @@ pub fn projS<F: ExactField>(m: &[Vec<F>], w: &[F], u: &[F], v: &[F]) -> KResult<
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::library::rat::Rat;

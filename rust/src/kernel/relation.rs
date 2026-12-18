@@ -162,7 +162,6 @@ impl Rel {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::kernel::error::ErrorCode;

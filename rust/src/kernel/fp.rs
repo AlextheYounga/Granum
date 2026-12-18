@@ -82,7 +82,10 @@ impl Field {
     pub fn new(p: u64, w: u32) -> KResult<Field> {
         if !is_prime(p) {
             // "no factor d with d*d <= p" is a bounded universal claim: tag `grid`.
-            return err(ErrorCode::CertificateInvalid(CertDetail::Grid), format!("{p} is not prime: the no-factor grid check fails"));
+            return err(
+                ErrorCode::CertificateInvalid(CertDetail::Grid),
+                format!("{p} is not prime: the no-factor grid check fails"),
+            );
         }
         if w == 0 || w > 64 {
             return err(ErrorCode::WidthMismatch, format!("F[p] width {w} outside 1..=64"));
@@ -213,7 +216,6 @@ impl core::fmt::Display for Fp {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

@@ -21,13 +21,8 @@ fn adversarial_audit_cases_au01_to_au21() {
     let mut manifest_allowed: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for item in manifest.arr() {
         let id = item.get("id").map(J::str).unwrap_or("").to_string();
-        let allowed: Vec<String> = item
-            .get("acceptable_verdicts")
-            .map(J::arr)
-            .unwrap_or(&[])
-            .iter()
-            .map(|v| v.str().to_string())
-            .collect();
+        let allowed: Vec<String> =
+            item.get("acceptable_verdicts").map(J::arr).unwrap_or(&[]).iter().map(|v| v.str().to_string()).collect();
         manifest_allowed.insert(id, allowed);
     }
 

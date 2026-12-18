@@ -79,10 +79,8 @@ impl P<'_> {
     }
 
     fn parse_u_escape(&mut self) -> Result<u16, String> {
-        let hex_bytes = self
-            .s
-            .get(self.i + 1..self.i + 5)
-            .ok_or_else(|| "truncated \\u escape in JSON string".to_string())?;
+        let hex_bytes =
+            self.s.get(self.i + 1..self.i + 5).ok_or_else(|| "truncated \\u escape in JSON string".to_string())?;
         if !hex_bytes.iter().all(u8::is_ascii_hexdigit) {
             return Err("invalid hex digit in \\u escape".into());
         }
@@ -208,12 +206,15 @@ impl P<'_> {
                                     if !(0xDC00..=0xDFFF).contains(&low) {
                                         return Err("invalid low UTF-16 surrogate in \\u escape".into());
                                     }
-                                    let cp = 0x10000u32 + ((u32::from(code) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
-                                    char::from_u32(cp).ok_or_else(|| "invalid Unicode scalar from surrogate pair".to_string())?
+                                    let cp =
+                                        0x10000u32 + ((u32::from(code) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
+                                    char::from_u32(cp)
+                                        .ok_or_else(|| "invalid Unicode scalar from surrogate pair".to_string())?
                                 } else if (0xDC00..=0xDFFF).contains(&code) {
                                     return Err("unpaired low UTF-16 surrogate in \\u escape".into());
                                 } else {
-                                    char::from_u32(u32::from(code)).ok_or_else(|| "invalid Unicode scalar in \\u escape".to_string())?
+                                    char::from_u32(u32::from(code))
+                                        .ok_or_else(|| "invalid Unicode scalar in \\u escape".to_string())?
                                 };
                                 let mut buf = [0u8; 4];
                                 out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
@@ -538,7 +539,6 @@ pub fn parse_expr(src: &str) -> Result<E, String> {
     Ok(e)
 }
 
-
 // ----------------------------------------------------------------------------- closed objects
 
 /// Which spec the runner is pinned to: `GRANUM_SPEC=0.1` for the frozen v0.1 run,
@@ -653,7 +653,8 @@ fn only(obj: &J, allowed: &[&str], what: &str) -> Result<(), String> {
 }
 
 /// The closed `holds` registry (§4.1, v0.1.1).
-pub const HOLDS_REGISTRY: [&str; 5] = ["rel_is_order", "top_maximal", "pasts_unchanged", "natural_rel", "newborn_is_post"];
+pub const HOLDS_REGISTRY: [&str; 5] =
+    ["rel_is_order", "top_maximal", "pasts_unchanged", "natural_rel", "newborn_is_post"];
 
 /// The closed input-policy registry (§4.1, v0.1.1).
 pub const POLICIES: [&str; 1] = ["gregarious_mod3"];
@@ -669,7 +670,9 @@ fn holds_args(name: &str) -> &'static [&'static str] {
 
 /// Does this predicate (or expression list) mention `R_prev`?
 fn mentions_r_prev(p: &J) -> bool {
-    ["zero", "nonzero", "holds"].iter().any(|k| p.get(k).map(J::arr).unwrap_or(&[]).iter().any(|x| x.str().contains("R_prev")))
+    ["zero", "nonzero", "holds"]
+        .iter()
+        .any(|k| p.get(k).map(J::arr).unwrap_or(&[]).iter().any(|x| x.str().contains("R_prev")))
 }
 
 /// `predicate {zero, nonzero, member, holds}` (§4.1): each part optional; the
@@ -717,8 +720,12 @@ fn closed_invariant(i: &J) -> Result<(), String> {
         J::Str(_) => Ok(()),
         J::Arr(xs) => xs.iter().try_for_each(closed_invariant),
         J::Obj(_) => {
-            only(i, &["predicate", "name", "over"], "invariant")
-                .map_err(|e| format!("{} not allowed", e.replace("field(s) ", "invariant keys ").replace(" not defined in invariant", "")))?;
+            only(i, &["predicate", "name", "over"], "invariant").map_err(|e| {
+                format!(
+                    "{} not allowed",
+                    e.replace("field(s) ", "invariant keys ").replace(" not defined in invariant", "")
+                )
+            })?;
             let Some(p) = i.get("predicate") else { return Err("invariant object needs predicate".into()) };
             closed_predicate(p)?;
             match i.get("over") {
@@ -774,7 +781,11 @@ pub fn closed_objects(c: &J) -> Result<(), String> {
     }
     let closed_process = c.get("input").is_none() && c.get("input_set").is_none();
     if let Some(lv) = c.get("live") {
-        only(lv, &["within", "zero", "predicate", "starts", "inputs", "states_k_max", "domain", "expect_starts"], "live")?;
+        only(
+            lv,
+            &["within", "zero", "predicate", "starts", "inputs", "states_k_max", "domain", "expect_starts"],
+            "live",
+        )?;
         match (lv.get("zero"), lv.get("predicate")) {
             (Some(_), Some(_)) | (None, None) => return Err("live needs exactly one of zero | predicate".into()),
             (Some(z), None) => exprs_list(Some(z), "live.zero")?,
@@ -800,7 +811,9 @@ pub fn closed_objects(c: &J) -> Result<(), String> {
         }
         match lv.get("inputs") {
             None if closed_process => {}
-            Some(_) if closed_process => return Err("a closed process (no input) has one input sequence and omits 'inputs'".into()),
+            Some(_) if closed_process => {
+                return Err("a closed process (no input) has one input sequence and omits 'inputs'".into())
+            }
             None => return Err("live: 'inputs' is required for a process with inputs".into()),
             Some(J::Str(s)) if s == "all" || s == "exists" => {
                 // a finite input set per state: input_set, or input "stem" | "selection"
@@ -850,7 +863,9 @@ pub fn closed_objects(c: &J) -> Result<(), String> {
                 }
                 match f.get("c") {
                     // Items are closed with integer entries, so a float is a format error (both modes)
-                    Some(k) if !int_or_ratio(k) => return Err(format!("factorization.c must be an integer or \"p/q\", got {k:?}")),
+                    Some(k) if !int_or_ratio(k) => {
+                        return Err(format!("factorization.c must be an integer or \"p/q\", got {k:?}"))
+                    }
                     None if spec_v02() => return Err("factorization item needs 'c' (v0.2)".into()),
                     _ => {}
                 }
@@ -880,14 +895,16 @@ pub fn closed_objects(c: &J) -> Result<(), String> {
 // ----------------------------------------------------------------------------- v0.2-only rules
 
 /// Spec §4.1 METHOD names.
-pub const METHODS: [&str; 11] = ["compute", "identity", "sos", "sos_multi", "grid", "process", "order", "conv_pair", "reject", "all", "mset"];
+pub const METHODS: [&str; 11] =
+    ["compute", "identity", "sos", "sos_multi", "grid", "process", "order", "conv_pair", "reject", "all", "mset"];
 
 /// Envelope `kind` values (v0.2, closed).
 pub const KINDS: [&str; 6] = ["exact", "identity", "inequality", "process", "rejection", "estimate"];
 
 fn name_ok(n: &str) -> Result<(), String> {
     let mut cs = n.chars();
-    let lexical = cs.next().is_some_and(|c| c.is_ascii_alphabetic()) && cs.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let lexical =
+        cs.next().is_some_and(|c| c.is_ascii_alphabetic()) && cs.all(|c| c.is_ascii_alphanumeric() || c == '_');
     if !lexical {
         return Err(format!("name '{n}' must match [A-Za-z][A-Za-z0-9_]* (v0.2)"));
     }
@@ -911,18 +928,18 @@ pub(crate) fn no_floats(j: &J, at: &str) -> Result<(), String> {
 fn v02_claim(c: &J) -> Result<(), String> {
     let m = c.get("method").map_or("", J::str);
     no_floats(c, m)?;
-    if m == "compute"
-        && c.get("expect").is_none()
-        && c.get("expect_exact").is_none()
-        && c.get("expect_est").is_none()
-    {
-        return Err("compute (v0.2) requires at least one expectation ('expect', 'expect_exact', or 'expect_est')".into());
+    if m == "compute" && c.get("expect").is_none() && c.get("expect_exact").is_none() && c.get("expect_est").is_none() {
+        return Err(
+            "compute (v0.2) requires at least one expectation ('expect', 'expect_exact', or 'expect_est')".into()
+        );
     }
     if let Some(cert) = c.get("certificate") {
         let allowed: &[&str] = match m {
             "identity" | "compute" => &["factorization"],
             // "" = a sos_multi block (blocks carry no method)
-            "sos" | "" => &["multiplier", "multiplier_sos", "squares", "constraints", "uses_hypotheses", "factorization"],
+            "sos" | "" => {
+                &["multiplier", "multiplier_sos", "squares", "constraints", "uses_hypotheses", "factorization"]
+            }
             "process" => &["inductive", "pre_multipliers", "exhaustive"],
             _ => &[],
         };
@@ -1040,7 +1057,9 @@ fn no_ge_gt(j: &J, at: &str) -> Result<(), String> {
     match j {
         J::Str(s) => comparison_rules(s).map_err(|e| format!("{e} at {at}: {s:?}")),
         J::Arr(xs) => xs.iter().try_for_each(|x| no_ge_gt(x, at)),
-        J::Obj(kv) => kv.iter().filter(|(k, _)| !FREE_TEXT_KEYS.contains(&k.as_str())).try_for_each(|(k, v)| no_ge_gt(v, k)),
+        J::Obj(kv) => {
+            kv.iter().filter(|(k, _)| !FREE_TEXT_KEYS.contains(&k.as_str())).try_for_each(|(k, v)| no_ge_gt(v, k))
+        }
         _ => Ok(()),
     }
 }
@@ -1058,11 +1077,20 @@ fn slot_names(m: &str) -> &'static [&'static str] {
 pub const ORDER_EXPECT_RESERVED: [&str; 3] = ["R", "tests", "height"];
 
 fn construct_expr(k: &J, at: &str) -> Result<(), String> {
-    let J::Obj(kv) = k else { return Err(format!("{at} must be an object {{perm2d | rule | to_reflexive | to_strict}}")) };
-    let [(key, v)] = kv.as_slice() else { return Err(format!("{at} must have exactly one of perm2d | rule | to_reflexive | to_strict")) };
+    let J::Obj(kv) = k else {
+        return Err(format!("{at} must be an object {{perm2d | rule | to_reflexive | to_strict}}"));
+    };
+    let [(key, v)] = kv.as_slice() else {
+        return Err(format!("{at} must have exactly one of perm2d | rule | to_reflexive | to_strict"));
+    };
     match key.as_str() {
         "perm2d" => match v {
-            J::Arr(ps) if ps.len() == 2 && ps.iter().all(|p| matches!(p, J::Arr(xs) if xs.iter().all(|x| x.int().is_some()))) => Ok(()),
+            J::Arr(ps)
+                if ps.len() == 2
+                    && ps.iter().all(|p| matches!(p, J::Arr(xs) if xs.iter().all(|x| x.int().is_some()))) =>
+            {
+                Ok(())
+            }
             _ => Err(format!("{at}.perm2d must be [sigma, tau] (two integer lists)")),
         },
         "rule" => {
@@ -1088,7 +1116,9 @@ fn v02_shapes(c: &J, m: &str) -> Result<(), String> {
         let J::Arr(items) = inv else { return Err("invariant is not of type 'array' (v0.2: always a list)".into()) };
         for it in items {
             if !matches!(it, J::Obj(_)) {
-                return Err(format!("invariant item must be an inline object {{predicate, name?, over?}} (v0.2), got {it:?}"));
+                return Err(format!(
+                    "invariant item must be an inline object {{predicate, name?, over?}} (v0.2), got {it:?}"
+                ));
             }
         }
     }
@@ -1119,9 +1149,13 @@ fn v02_shapes(c: &J, m: &str) -> Result<(), String> {
             }
             if let Some(sf @ J::Obj(_)) = c.get("strict_form") {
                 only(sf, &["construct"], "order.strict_form")?;
-                construct_expr(sf.get("construct").ok_or("order.strict_form needs construct")?, "order.strict_form.construct")?;
+                construct_expr(
+                    sf.get("construct").ok_or("order.strict_form needs construct")?,
+                    "order.strict_form.construct",
+                )?;
             }
-            let bound: Vec<&str> = c.get("let").map(J::arr).unwrap_or(&[]).iter().map(|l| l.arr().first().map_or("", J::str)).collect();
+            let bound: Vec<&str> =
+                c.get("let").map(J::arr).unwrap_or(&[]).iter().map(|l| l.arr().first().map_or("", J::str)).collect();
             for (k, _) in c.get("expect").map(J::obj).unwrap_or(&[]) {
                 if !ORDER_EXPECT_RESERVED.contains(&k.as_str()) && !bound.contains(&k.as_str()) {
                     return Err(format!("order.expect: '{k}' is neither a reserved key {ORDER_EXPECT_RESERVED:?} nor bound in order.let (v0.2)"));
@@ -1135,8 +1169,12 @@ fn v02_shapes(c: &J, m: &str) -> Result<(), String> {
             }
             for x in ["P", "S"] {
                 match (c.get(x).is_some(), k.and_then(|k| k.get(x))) {
-                    (true, Some(_)) => return Err(format!("conv_pair: exactly one of {x} | construct.{x} (both given) (v0.2)")),
-                    (false, None) => return Err(format!("conv_pair: '{x}' is a required property (or construct.{x}) (v0.2)")),
+                    (true, Some(_)) => {
+                        return Err(format!("conv_pair: exactly one of {x} | construct.{x} (both given) (v0.2)"))
+                    }
+                    (false, None) => {
+                        return Err(format!("conv_pair: '{x}' is a required property (or construct.{x}) (v0.2)"))
+                    }
                     (false, Some(e)) => construct_expr(e, &format!("conv_pair.construct.{x}"))?,
                     (true, None) => {}
                 }
@@ -1233,9 +1271,15 @@ pub fn construct_kind(k: &J, path: &str) -> Result<CKind, ConstructErr> {
         return Ok(CKind::Strict);
     }
     if let Some(r) = k.get("rule") {
-        return if CONSTRUCT_RULES.contains(&r.get("name").map_or("", J::str)) { Ok(CKind::Rel) } else { Err(ConstructErr::Rule) };
+        return if CONSTRUCT_RULES.contains(&r.get("name").map_or("", J::str)) {
+            Ok(CKind::Rel)
+        } else {
+            Err(ConstructErr::Rule)
+        };
     }
-    for (ctor, takes, gives) in [("to_strict", CKind::Order, CKind::Strict), ("to_reflexive", CKind::Strict, CKind::Order)] {
+    for (ctor, takes, gives) in
+        [("to_strict", CKind::Order, CKind::Strict), ("to_reflexive", CKind::Strict, CKind::Order)]
+    {
         if let Some(x) = k.get(ctor) {
             let arg = format!("{path}.{ctor}.arg");
             let got = construct_kind(x, &arg)?;
@@ -1305,7 +1349,9 @@ pub fn construct_root(slot: &str) -> String {
 #[allow(dead_code)]
 pub fn construct_build(k: &J, path: &str) -> crate::KResult<Built> {
     use crate::{Order2D, Perm, Rel};
-    let ints = |j: &J| -> Vec<usize> { j.arr().iter().map(|x| x.int().and_then(|v| usize::try_from(v).ok()).unwrap_or(usize::MAX)).collect() };
+    let ints = |j: &J| -> Vec<usize> {
+        j.arr().iter().map(|x| x.int().and_then(|v| usize::try_from(v).ok()).unwrap_or(usize::MAX)).collect()
+    };
     if let Some(pp) = k.get("perm2d") {
         let v: Vec<Vec<usize>> = pp.arr().iter().map(ints).collect();
         let (s, t) = (v.first().cloned().unwrap_or_default(), v.get(1).cloned().unwrap_or_default());
@@ -1388,7 +1434,11 @@ pub fn fill_slot(lit: Option<&J>, k: Option<&J>, strict: bool, slot: &str) -> Re
         },
         (None, None) => return Err(SlotErr::Format(format!("'{slot}' or construct is required"))),
     };
-    Ok(if strict { Sealed::Strict(crate::StrictOrder::strict_order(rel)?) } else { Sealed::Order(crate::Order::order(rel)?) })
+    Ok(if strict {
+        Sealed::Strict(crate::StrictOrder::strict_order(rel)?)
+    } else {
+        Sealed::Order(crate::Order::order(rel)?)
+    })
 }
 
 /// Kind check of one slot only (no building), so a claim can check the kinds of

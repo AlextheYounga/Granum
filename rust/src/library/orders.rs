@@ -167,7 +167,11 @@ pub fn n_linext(p: &Order) -> KResult<u128> {
         return err(ErrorCode::Overflow, format!("n_linext: n = {n} exceeds the declared cap {SUBSET_CAP}"));
     }
     let pred: Vec<u64> = (0..n)
-        .map(|v| (0..n).filter(|&u| lt(p, u, v)).fold(0u64, |m, u| m | 1u64.checked_shl(u32::try_from(u).unwrap_or(63)).unwrap_or(0)))
+        .map(|v| {
+            (0..n)
+                .filter(|&u| lt(p, u, v))
+                .fold(0u64, |m, u| m | 1u64.checked_shl(u32::try_from(u).unwrap_or(63)).unwrap_or(0))
+        })
         .collect();
     let size = 1usize.checked_shl(u32::try_from(n).unwrap_or(0)).unwrap_or(0);
     let mut f = vec![0u128; size];
@@ -311,7 +315,10 @@ fn check_partition(p: &Order, parts: &[Vec<usize>], chain: bool) -> KResult<usiz
                 }
                 let comparable = lt(p, a, b) || lt(p, b, a);
                 if chain != comparable {
-                    return cert_err(tag, format!("part {part:?} is not a{}", if chain { " chain" } else { "n antichain" }));
+                    return cert_err(
+                        tag,
+                        format!("part {part:?} is not a{}", if chain { " chain" } else { "n antichain" }),
+                    );
                 }
             }
         }
@@ -342,7 +349,8 @@ pub fn max_antichains(p: &Order) -> KResult<Vec<Vec<usize>>> {
     let size = 1usize.checked_shl(u32::try_from(n).unwrap_or(0)).unwrap_or(0);
     let mut out = Vec::new();
     for mask in 1..size {
-        let s: Vec<usize> = (0..n).filter(|&i| mask.checked_shr(u32::try_from(i).unwrap_or(63)).unwrap_or(0) & 1 == 1).collect();
+        let s: Vec<usize> =
+            (0..n).filter(|&i| mask.checked_shr(u32::try_from(i).unwrap_or(63)).unwrap_or(0) & 1 == 1).collect();
         let anti = s.iter().all(|&a| s.iter().all(|&b| a == b || incomparable(a, b)));
         if anti && (0..n).filter(|z| !s.contains(z)).all(|z| s.iter().any(|&a| !incomparable(a, z))) {
             out.push(s);
@@ -371,7 +379,6 @@ pub fn lightcone(u: &[i128], v: &[i128]) -> KResult<Order> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -394,20 +401,35 @@ mod tests {
         assert_eq!(aut_cert(&d, &[vec![0, 1, 2, 3], vec![0, 2, 1, 3]]).unwrap(), 2);
         let e = aut_cert(&d, &[vec![0, 1, 2, 3], vec![3, 1, 2, 0]]).unwrap_err();
         assert_eq!(e.code, ErrorCode::CertificateInvalid(CertDetail::Aut));
-        assert_eq!(aut_cert(&d, &[vec![0, 1, 2, 3]]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::AutComplete));
+        assert_eq!(
+            aut_cert(&d, &[vec![0, 1, 2, 3]]).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::AutComplete)
+        );
         assert_eq!(nint(&d, 0).unwrap(), 4);
         assert_eq!(nint(&d, 2).unwrap(), 1);
         assert_eq!(ordering_fraction(&d).unwrap(), Rat::ratio(5, 6).unwrap());
         assert_eq!(max_antichains(&d).unwrap(), vec![vec![0], vec![1, 2], vec![3]]);
         let x = order(6, &[(0, 2), (1, 2), (1, 3), (2, 4), (3, 4), (3, 5)]);
-        assert_eq!(nat_label(&x, &[2, 0, 1, 3, 4, 5]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Natural));
+        assert_eq!(
+            nat_label(&x, &[2, 0, 1, 3, 4, 5]).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::Natural)
+        );
         nat_label(&x, &[0, 1, 2, 3, 4, 5]).unwrap();
         exists_linext(&x, &[1, 3, 0, 2, 5, 4]).unwrap();
-        assert_eq!(exists_linext(&x, &[2, 0, 1, 3, 4, 5]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Witness));
+        assert_eq!(
+            exists_linext(&x, &[2, 0, 1, 3, 4, 5]).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::Witness)
+        );
         assert_eq!(chain_cover(&x, &[vec![0, 2, 4], vec![1, 3, 5]]).unwrap(), 2);
-        assert_eq!(chain_cover(&x, &[vec![0, 1], vec![2, 3, 4, 5]]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::ChainCover));
+        assert_eq!(
+            chain_cover(&x, &[vec![0, 1], vec![2, 3, 4, 5]]).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::ChainCover)
+        );
         assert_eq!(antichain_partition(&x, &[vec![0, 1], vec![2, 3], vec![4, 5]]).unwrap(), 3);
-        assert_eq!(antichain_partition(&x, &[vec![0, 2], vec![1, 3, 4, 5]]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::AntichainPartition));
+        assert_eq!(
+            antichain_partition(&x, &[vec![0, 2], vec![1, 3, 4, 5]]).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::AntichainPartition)
+        );
         assert_eq!(width(&x), 2);
         assert_eq!(minimal(&x), vec![0, 1]);
         assert_eq!(maximal(&x), vec![4, 5]);

@@ -87,11 +87,7 @@ fn cmp_mag_slice(a: &[u64], b: &[u64]) -> Ordering {
 /// Canonicalize a limb buffer into a [`BigInt`].
 fn from_parts(neg: bool, limbs: [u64; MAX_LIMBS]) -> BigInt {
     let len = effective_len(&limbs, MAX_LIMBS);
-    BigInt {
-        neg: if len == 0 { false } else { neg },
-        len: u8::try_from(len).unwrap_or(0),
-        limbs,
-    }
+    BigInt { neg: if len == 0 { false } else { neg }, len: u8::try_from(len).unwrap_or(0), limbs }
 }
 
 /// Add magnitudes `a + b`, returning `Overflow` if the sum exceeds `MAX_LIMBS`.
@@ -100,9 +96,8 @@ fn add_mag(a: &BigInt, b: &BigInt) -> KResult<[u64; MAX_LIMBS]> {
     let n = usize::from(a.len).max(usize::from(b.len));
     let mut carry = 0u128;
     for i in 0..n {
-        let sum = u128::from(limb_at(&a.limbs, i))
-            .saturating_add(u128::from(limb_at(&b.limbs, i)))
-            .saturating_add(carry);
+        let sum =
+            u128::from(limb_at(&a.limbs, i)).saturating_add(u128::from(limb_at(&b.limbs, i))).saturating_add(carry);
         set_limb(&mut out, i, low_u64(sum));
         carry = sum.wrapping_shr(64);
     }
@@ -143,9 +138,7 @@ fn bit_len_limbs(limbs: &[u64], len: usize) -> usize {
     }
     let top = limb_at(limbs, len.saturating_sub(1));
     let lz = usize::try_from(top.leading_zeros()).unwrap_or(64);
-    len.saturating_sub(1)
-        .saturating_mul(64)
-        .saturating_add(64usize.saturating_sub(lz))
+    len.saturating_sub(1).saturating_mul(64).saturating_add(64usize.saturating_sub(lz))
 }
 
 /// Unsigned long division `num / den` returning `(quotient, remainder)`.
@@ -238,11 +231,7 @@ impl BigInt {
     pub const ZERO: BigInt = BigInt { neg: false, len: 0, limbs: [0u64; MAX_LIMBS] };
 
     /// One.
-    pub const ONE: BigInt = BigInt {
-        neg: false,
-        len: 1,
-        limbs: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    };
+    pub const ONE: BigInt = BigInt { neg: false, len: 1, limbs: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
 
     /// Construct from an unsigned `u128`.
     pub const fn from_u128(n: u128) -> BigInt {
@@ -588,7 +577,6 @@ impl fmt::Display for BigInt {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -616,10 +604,7 @@ mod tests {
         for k in 2..=50u128 {
             f = f.checked_mul(BigInt::from_u128(k)).unwrap();
         }
-        assert_eq!(
-            f.to_string(),
-            "30414093201713378043612608166064768844377641568960512000000000000"
-        );
+        assert_eq!(f.to_string(), "30414093201713378043612608166064768844377641568960512000000000000");
         let g = BigInt::gcd(f, BigInt::from_u128(1_000_000_000_000));
         assert_eq!(g, BigInt::from_u128(1_000_000_000_000));
     }

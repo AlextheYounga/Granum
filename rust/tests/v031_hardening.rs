@@ -15,8 +15,8 @@ use granum_kernel::kernel::relation::Rel;
 use granum_kernel::library::abstraction::{FiniteMachine, NondetQuotient};
 use granum_kernel::library::chromo;
 use granum_kernel::library::estreg;
-use granum_kernel::library::growth::{self, Dynamics, Grow, GrowInput, GrowInvariants, GrowState};
 use granum_kernel::library::field::ExactField;
+use granum_kernel::library::growth::{self, Dynamics, Grow, GrowInput, GrowInvariants, GrowState};
 use granum_kernel::library::mpoly::{self, NzDomain, Poly, RatFn, Sos, SosCert};
 use granum_kernel::library::orders;
 use granum_kernel::library::symmetry::{presets, GrainMatrix, SiteSpec, Space, SymCert, TransportCert, TransportEdge};
@@ -280,19 +280,13 @@ fn p0_s03_s04_s05_live_zero_typed_compute_domain_and_transport_grain() {
 
     // S-05 / V03-1: regrain(2) + transport_quad must fail with GrainMismatch.
     let fb = presets::blue(px()).unwrap();
-    let sp2 = Space::new(vec![
-        SiteSpec::new(fb.clone(), None).unwrap(),
-        SiteSpec::new(fb.clone(), None).unwrap(),
-    ])
-    .unwrap();
+    let sp2 =
+        Space::new(vec![SiteSpec::new(fb.clone(), None).unwrap(), SiteSpec::new(fb.clone(), None).unwrap()]).unwrap();
     let one = Some(Grain::one());
     let id_m = GrainMatrix::new(
         vec![px(), px()],
         vec![px(), px()],
-        vec![
-            vec![(Rat::ONE, one.clone()), (Rat::ZERO, None)],
-            vec![(Rat::ZERO, None), (Rat::ONE, one)],
-        ],
+        vec![vec![(Rat::ONE, one.clone()), (Rat::ZERO, None)], vec![(Rat::ZERO, None), (Rat::ONE, one)]],
     )
     .unwrap();
     let tc = TransportCert::verify(&sp2, vec![TransportEdge { from: SiteId(0), to: SiteId(1), map: id_m }]).unwrap();
@@ -386,7 +380,8 @@ fn p1_v03_checker_reject_contract_closed_expect_bits_and_preset_tag() {
     assert_eq!(judge_claim_text(v03_float, None).verdict, "format_error");
 
     // 3. Non-bit matrix in v0.3 order and v0.2 order.expect.R is format_error.
-    let v03_bad_bit = r#"{"method":"abstraction","target":{"kind":"alexandrov_profile","order":[[1,2],[0,1]],"event":0}}"#;
+    let v03_bad_bit =
+        r#"{"method":"abstraction","target":{"kind":"alexandrov_profile","order":[[1,2],[0,1]],"event":0}}"#;
     assert_eq!(judge_claim_text(v03_bad_bit, None).verdict, "format_error");
 
     let v02_bad_expect_r = r#"{
@@ -422,10 +417,21 @@ fn p1_chromo_order_process_symmetry_abstraction_and_estreg() {
     let v3a = [Rat::ZERO, Rat::ZERO, Rat::ZERO];
     let v3b = [Rat::ZERO, Rat::ZERO, Rat::from_int(5)];
     assert_eq!(chromo::Q_b(&v3a, &v3b).unwrap_err().code, ErrorCode::WidthMismatch);
-    assert_eq!(chromo::s_b(&[Rat::ONE, Rat::ZERO, Rat::from_int(10)], &[Rat::ONE, Rat::ZERO, Rat::from_int(-10)]).unwrap_err().code, ErrorCode::WidthMismatch);
-    assert_eq!(chromo::dot(chromo::Form::Matrix(&[]), &[Rat::ONE, Rat::ONE], &[Rat::ONE, Rat::ONE]).unwrap_err().code, ErrorCode::WidthMismatch);
+    assert_eq!(
+        chromo::s_b(&[Rat::ONE, Rat::ZERO, Rat::from_int(10)], &[Rat::ONE, Rat::ZERO, Rat::from_int(-10)])
+            .unwrap_err()
+            .code,
+        ErrorCode::WidthMismatch
+    );
+    assert_eq!(
+        chromo::dot(chromo::Form::Matrix(&[]), &[Rat::ONE, Rat::ONE], &[Rat::ONE, Rat::ONE]).unwrap_err().code,
+        ErrorCode::WidthMismatch
+    );
     let asym = vec![vec![Rat::ONE, Rat::from_int(2)], vec![Rat::ZERO, Rat::ONE]];
-    assert_eq!(chromo::dot(chromo::Form::Matrix(&asym), &[Rat::ONE, Rat::ONE], &[Rat::ONE, Rat::ONE]).unwrap_err().code, ErrorCode::NotCanonical);
+    assert_eq!(
+        chromo::dot(chromo::Form::Matrix(&asym), &[Rat::ONE, Rat::ONE], &[Rat::ONE, Rat::ONE]).unwrap_err().code,
+        ErrorCode::NotCanonical
+    );
 
     // H-04: Order::lt(k, k) bounds check & StrictOrder::n().
     let po = Order::order(Rel::identity(2)).unwrap();
@@ -444,8 +450,12 @@ fn p1_chromo_order_process_symmetry_abstraction_and_estreg() {
         type Input = ();
         type Out = ();
         type Wide = ();
-        fn init(&self) -> u8 { 0 }
-        fn step(&self, s: u8, _: &()) -> (u8, Emit<(), ()>) { (s, Emit::Halt(ErrorCode::Overflow)) }
+        fn init(&self) -> u8 {
+            0
+        }
+        fn step(&self, s: u8, _: &()) -> (u8, Emit<(), ()>) {
+            (s, Emit::Halt(ErrorCode::Overflow))
+        }
     }
     assert_eq!(bounded_live(&Halting, Some(2), &[(), ()], |_, _| true).unwrap_err().code, ErrorCode::Overflow);
 
@@ -629,10 +639,8 @@ fn p3_v02_spec_mode_and_granum_check_cli_end_to_end() {
     assert_eq!(parse_json_strict(stdout.trim()).unwrap().get("verdict").unwrap().str(), "format_error");
 
     // 4. Unsupported method -> exit 3, skip.
-    let (code, stdout) = run_stdin(
-        &["--suite", "wildberger"],
-        r#"{"id":"CLI-SKIP","kind":"exact","check":{"method":"mset"}}"#,
-    );
+    let (code, stdout) =
+        run_stdin(&["--suite", "wildberger"], r#"{"id":"CLI-SKIP","kind":"exact","check":{"method":"mset"}}"#);
     assert_eq!(code, 3);
     assert_eq!(parse_json_strict(stdout.trim()).unwrap().get("verdict").unwrap().str(), "skip");
 

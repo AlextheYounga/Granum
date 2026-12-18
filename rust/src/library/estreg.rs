@@ -40,7 +40,12 @@ pub struct Entry {
 
 impl Entry {
     /// Registry-only constructor (entries are not user-extensible).
-    pub(crate) const fn new(name: &'static str, params: &'static [&'static str], value: ParamFn, half_width: HalfWidthDecl) -> Entry {
+    pub(crate) const fn new(
+        name: &'static str,
+        params: &'static [&'static str],
+        value: ParamFn,
+        half_width: HalfWidthDecl,
+    ) -> Entry {
         Entry { name, params, value, half_width }
     }
 
@@ -114,7 +119,6 @@ pub fn lookup(name: &str) -> Option<&'static Entry> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::kernel::estimate::Est;
@@ -151,8 +155,14 @@ mod tests {
     #[test]
     fn half_width_and_half_width_sq_entries_certify_the_same_span() {
         // A4.2: half_width h is converted exactly to h² = h·h
-        let hw = Entry::new("hw", &["r"], |a| Ok(a.first().copied().unwrap_or(Rat::ZERO)), HalfWidthDecl::HalfWidth(tenth));
-        let hs = Entry::new("hs", &["r"], |a| Ok(a.first().copied().unwrap_or(Rat::ZERO)), HalfWidthDecl::HalfWidthSq(hundredth));
+        let hw =
+            Entry::new("hw", &["r"], |a| Ok(a.first().copied().unwrap_or(Rat::ZERO)), HalfWidthDecl::HalfWidth(tenth));
+        let hs = Entry::new(
+            "hs",
+            &["r"],
+            |a| Ok(a.first().copied().unwrap_or(Rat::ZERO)),
+            HalfWidthDecl::HalfWidthSq(hundredth),
+        );
         let (a, b) = (hw.bound(&[r(1, 4)]).unwrap(), hs.bound(&[r(1, 4)]).unwrap());
         let sa = Span::of_est(&Est::new(r(1, 2), 10, a, "m").unwrap()).unwrap();
         let sb = Span::of_est(&Est::new(r(1, 2), 10, b, "m").unwrap()).unwrap();

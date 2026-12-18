@@ -206,11 +206,7 @@ impl Projection {
     }
 
     /// Explicitly lossy classification: drops fibers and records what distinction was discarded.
-    pub fn classify_lossy(
-        &self,
-        mult_width: u32,
-        dropped: impl Into<String>,
-    ) -> KResult<LossyLedger> {
+    pub fn classify_lossy(&self, mult_width: u32, dropped: impl Into<String>) -> KResult<LossyLedger> {
         let dropped = dropped.into();
         if dropped.trim().is_empty() {
             return err(
@@ -221,9 +217,7 @@ impl Projection {
         let mut counts = vec![0u128; self.codomain];
         for &y in &self.map {
             let slot = counts.get_mut(y).ok_or_else(|| super::error::overflow("projection class"))?;
-            *slot = slot
-                .checked_add(1)
-                .ok_or_else(|| super::error::overflow("projection count"))?;
+            *slot = slot.checked_add(1).ok_or_else(|| super::error::overflow("projection count"))?;
         }
         let mset = MSet::from_counts(counts, mult_width)?;
         Ok(LossyLedger { domain: self.domain, codomain: self.codomain, counts: mset, dropped })

@@ -162,10 +162,8 @@ impl Set {
 
     /// `|A|` as a plain `usize` (≤ n).
     pub fn len(&self) -> usize {
-        self.words
-            .iter()
-            .map(|w| usize::try_from(w.count_ones()).unwrap_or(0))
-            .fold(0usize, |a, b| a.saturating_add(b)) // ≤ n, cannot saturate
+        self.words.iter().map(|w| usize::try_from(w.count_ones()).unwrap_or(0)).fold(0usize, |a, b| a.saturating_add(b))
+        // ≤ n, cannot saturate
     }
 
     /// `|A| : Count[L(n)]`.
@@ -227,7 +225,6 @@ impl Set {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

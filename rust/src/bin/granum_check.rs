@@ -15,7 +15,8 @@ use std::io::Read;
 
 use granum_kernel::checker::{judge_claim_text, Out, SuiteHalf};
 
-const USAGE: &str = "usage: granum_check [--suite wildberger|causal] [FILE|-]   (reads one suite entry JSON from FILE or stdin)";
+const USAGE: &str =
+    "usage: granum_check [--suite wildberger|causal] [FILE|-]   (reads one suite entry JSON from FILE or stdin)";
 
 fn run() -> Out {
     let mut half: Option<SuiteHalf> = None;

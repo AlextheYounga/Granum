@@ -110,7 +110,6 @@ impl Zmod {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -121,11 +120,17 @@ mod tests {
         assert_eq!(z(1).div(z(5), None).unwrap(), z(5));
         assert_eq!(z(1).div(z(5), Some(z(5))).unwrap(), z(5));
         // wrong witness is rejected by the multiply-out check
-        assert_eq!(z(1).div(z(5), Some(z(2))).unwrap_err().code, ErrorCode::CertificateInvalid(crate::kernel::error::CertDetail::Witness));
+        assert_eq!(
+            z(1).div(z(5), Some(z(2))).unwrap_err().code,
+            ErrorCode::CertificateInvalid(crate::kernel::error::CertDetail::Witness)
+        );
         // 2 and 3 are nonzero but not units (2·3 = 0): no division
         assert_eq!(z(2).mul(z(3)).unwrap(), z(0));
         assert_eq!(z(1).div(z(2), None).unwrap_err().code, ErrorCode::DivisionByZero);
-        assert_eq!(z(1).div(z(3), Some(z(3))).unwrap_err().code, ErrorCode::CertificateInvalid(crate::kernel::error::CertDetail::Witness));
+        assert_eq!(
+            z(1).div(z(3), Some(z(3))).unwrap_err().code,
+            ErrorCode::CertificateInvalid(crate::kernel::error::CertDetail::Witness)
+        );
         assert_eq!(z(1).div(z(3), None).unwrap_err().code, ErrorCode::DivisionByZero);
         assert_eq!(Zmod::new(6, 6).unwrap_err().code, ErrorCode::NotCanonical);
         assert_eq!(Zmod::reduce(7, -1).unwrap().value(), 6);

@@ -82,7 +82,9 @@ pub fn run<P: Process>(p: &P, inputs: &[P::Input]) -> KResult<Trace<P::State, P:
     for i in inputs {
         t = t.saturating_add(1); // ≤ n
         if !p.precondition(&s, i) {
-            return Err(KernelError::new(ErrorCode::PreconditionFails, "input rejected by the step precondition").at_step(t));
+            return Err(
+                KernelError::new(ErrorCode::PreconditionFails, "input rejected by the step precondition").at_step(t)
+            );
         }
         let (s2, e) = p.step(s, i);
         s = s2;
@@ -153,10 +155,11 @@ pub fn bounded_live<P: Process>(
         }
     }
     if !stopped && t < b {
-        return Err(
-            KernelError::new(ErrorCode::PreconditionFails, format!("supplied {t} inputs, fewer than liveness bound {b}"))
-                .at_step(t),
-        );
+        return Err(KernelError::new(
+            ErrorCode::PreconditionFails,
+            format!("supplied {t} inputs, fewer than liveness bound {b}"),
+        )
+        .at_step(t));
     }
     Err(KernelError::new(ErrorCode::LivenessFails, format!("ψ not reached within {b} steps")).at_step(t))
 }
@@ -190,7 +193,7 @@ impl<S> Invariant<S> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod tests {
     use super::*;
 
@@ -249,7 +252,10 @@ mod tests {
         let e = run(&Picky, &[1, 2, 5]).unwrap_err();
         assert_eq!((e.code, e.step), (ErrorCode::PreconditionFails, Some(3)));
         assert_eq!(bounded_live(&Picky, Some(3), &[1, 1, 1, 1], |s, _| *s == 3).unwrap(), 3);
-        assert_eq!(bounded_live(&Picky, Some(2), &[1, 1, 1, 1], |s, _| *s == 3).unwrap_err().code, ErrorCode::LivenessFails);
+        assert_eq!(
+            bounded_live(&Picky, Some(2), &[1, 1, 1, 1], |s, _| *s == 3).unwrap_err().code,
+            ErrorCode::LivenessFails
+        );
         assert_eq!(bounded_live(&Picky, None, &[1], |_, _| true).unwrap_err().code, ErrorCode::UnboundedLiveness);
     }
 

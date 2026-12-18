@@ -115,7 +115,7 @@ impl Process for Primes {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+#[allow(clippy::indexing_slicing)]
 mod tests {
     use super::*;
     use crate::kernel::process::run;
@@ -127,9 +127,18 @@ mod tests {
     #[test]
     fn bertrand_certificate() {
         assert_eq!(cert16().width(), 16);
-        assert_eq!(BertrandCert::check(&BERTRAND_CHAIN_16, 17).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Witness));
-        assert_eq!(BertrandCert::check(&[2, 3, 7], 2).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Witness)); // 7 ≥ 2·3
-        assert_eq!(BertrandCert::check(&[2, 4], 1).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Witness));
+        assert_eq!(
+            BertrandCert::check(&BERTRAND_CHAIN_16, 17).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::Witness)
+        );
+        assert_eq!(
+            BertrandCert::check(&[2, 3, 7], 2).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::Witness)
+        ); // 7 ≥ 2·3
+        assert_eq!(
+            BertrandCert::check(&[2, 4], 1).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::Witness)
+        );
     }
 
     #[test]

@@ -249,7 +249,13 @@ impl Z {
     /// `−a : Z[w]@g` (total, since ranges are symmetric).
     pub fn neg(&self) -> Z {
         // |v| ≤ 2^(w−1)−1 ≤ i128::MAX, so negation cannot overflow.
-        Z { v: self.v.checked_neg().unwrap_or(0), w: self.w, grain: self.grain.clone(), kind: self.kind, site: self.site }
+        Z {
+            v: self.v.checked_neg().unwrap_or(0),
+            w: self.w,
+            grain: self.grain.clone(),
+            kind: self.kind,
+            site: self.site,
+        }
     }
 
     /// `a × b : Z[w1+w2]@(g1·g2)`; kind is dropped, while site locality is preserved
@@ -461,7 +467,6 @@ impl fmt::Display for N {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

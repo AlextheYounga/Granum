@@ -21,10 +21,7 @@ pub struct Pt {
 
 fn check_unkinded(z: &Z) -> KResult<()> {
     if z.kind() != Kind::None {
-        return err(
-            ErrorCode::KindMismatch,
-            format!("point coordinate must be unkinded, got {:?}", z.kind()),
-        );
+        return err(ErrorCode::KindMismatch, format!("point coordinate must be unkinded, got {:?}", z.kind()));
     }
     Ok(())
 }
@@ -115,8 +112,14 @@ pub fn axis(i: usize, a: &Pt, b: &Pt) -> KResult<Z> {
     if a.dim() != b.dim() {
         return size_err(a.dim(), b.dim());
     }
-    let ca = a.coords.get(i).ok_or_else(|| index_err::<Z>(i, a.dim()).err().unwrap_or_else(|| super::error::overflow("axis index")))?;
-    let cb = b.coords.get(i).ok_or_else(|| index_err::<Z>(i, b.dim()).err().unwrap_or_else(|| super::error::overflow("axis index")))?;
+    let ca = a
+        .coords
+        .get(i)
+        .ok_or_else(|| index_err::<Z>(i, a.dim()).err().unwrap_or_else(|| super::error::overflow("axis index")))?;
+    let cb = b
+        .coords
+        .get(i)
+        .ok_or_else(|| index_err::<Z>(i, b.dim()).err().unwrap_or_else(|| super::error::overflow("axis index")))?;
     Ok(cb.sub(ca)?.with_kind(Kind::Axis(i)).with_site(Some(a.site)))
 }
 
@@ -141,9 +144,7 @@ pub fn path(a: &Pt, b: &Pt) -> KResult<Z> {
         }
         let d = y.sub(x)?;
         w = w.max(d.width());
-        total = total
-            .checked_add(d.value().checked_abs().unwrap_or(i128::MAX))
-            .ok_or_else(|| overflow("path"))?;
+        total = total.checked_add(d.value().checked_abs().unwrap_or(i128::MAX)).ok_or_else(|| overflow("path"))?;
     }
     let w = w.saturating_add(clog2(wide(a.dim())));
     if w > MAX_WIDTH {
@@ -181,10 +182,7 @@ impl Form {
         }
         for (i, row) in entries.iter().enumerate() {
             if row.len() != n {
-                return err(
-                    ErrorCode::WidthMismatch,
-                    format!("form row {i} has length {}, expected {n}", row.len()),
-                );
+                return err(ErrorCode::WidthMismatch, format!("form row {i} has length {}, expected {n}", row.len()));
             }
         }
         let mut normalized: Vec<Vec<Z>> = Vec::with_capacity(n);
@@ -207,11 +205,7 @@ impl Form {
                 if entry.value() != transposed {
                     return err(
                         ErrorCode::NotCanonical,
-                        format!(
-                            "form is not symmetric at ({i},{j}): {} vs {}",
-                            entry.value(),
-                            transposed
-                        ),
+                        format!("form is not symmetric at ({i},{j}): {} vs {}", entry.value(), transposed),
                     );
                 }
                 let ui_uj = axis_i.mul(axis_j)?;
@@ -222,11 +216,7 @@ impl Form {
                     if entry.grain() != &expected {
                         return err(
                             ErrorCode::GrainMismatch,
-                            format!(
-                                "form entry ({i},{j}) has grain {}, expected {}",
-                                entry.grain(),
-                                expected
-                            ),
+                            format!("form entry ({i},{j}) has grain {}, expected {}", entry.grain(), expected),
                         );
                     }
                     row_norm.push(entry.clone().with_site(None));
@@ -297,10 +287,7 @@ impl Form {
     pub fn dot_vec(&self, site: SiteId, u: &[Z], v: &[Z]) -> KResult<Z> {
         let n = self.dim();
         if u.len() != n || v.len() != n {
-            return err(
-                ErrorCode::WidthMismatch,
-                format!("dot_vec: expected dim {n}, got ({}, {})", u.len(), v.len()),
-            );
+            return err(ErrorCode::WidthMismatch, format!("dot_vec: expected dim {n}, got ({}, {})", u.len(), v.len()));
         }
         for (i, ((ui, vi), axis_i)) in u.iter().zip(v).zip(&self.axis_grains).enumerate() {
             check_site_compat(ui, site, "dot_vec")?;
@@ -351,10 +338,7 @@ impl Form {
             }
             cur = next;
         }
-        let acc = cur
-            .into_iter()
-            .next()
-            .unwrap_or(Z::new(0, 1, self.target_grain.clone())?);
+        let acc = cur.into_iter().next().unwrap_or(Z::new(0, 1, self.target_grain.clone())?);
         Ok(acc.with_site(Some(site)))
     }
 
@@ -382,7 +366,6 @@ impl Form {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -411,8 +394,10 @@ mod tests {
 
     #[test]
     fn quadrance_widths_and_kind_separation() {
-        let a = Pt::uniform(SiteId::HOMOGENEOUS, vec![Z::new(0, 8, px()).unwrap(), Z::new(0, 8, px()).unwrap()]).unwrap();
-        let b = Pt::uniform(SiteId::HOMOGENEOUS, vec![Z::new(3, 8, px()).unwrap(), Z::new(4, 8, px()).unwrap()]).unwrap();
+        let a =
+            Pt::uniform(SiteId::HOMOGENEOUS, vec![Z::new(0, 8, px()).unwrap(), Z::new(0, 8, px()).unwrap()]).unwrap();
+        let b =
+            Pt::uniform(SiteId::HOMOGENEOUS, vec![Z::new(3, 8, px()).unwrap(), Z::new(4, 8, px()).unwrap()]).unwrap();
         let fb = blue_form(px());
         let fr = red_form(px());
         let qb = fb.quad(&a, &b).unwrap();

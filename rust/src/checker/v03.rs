@@ -83,7 +83,9 @@ fn req<'a>(o: &'a J, k: &str, what: &str) -> R<&'a J> {
 
 fn idx(j: &J, what: &str) -> R<usize> {
     match j.int() {
-        Some(v) if v >= 0 => usize::try_from(v).map_err(|_| Fail::Format(FormatError::new(format!("{what}: integer too large")))),
+        Some(v) if v >= 0 => {
+            usize::try_from(v).map_err(|_| Fail::Format(FormatError::new(format!("{what}: integer too large"))))
+        }
         _ => fmt_err(format!("{what}: expected a non-negative integer")),
     }
 }
@@ -503,7 +505,8 @@ fn m_abstraction(c: &J) -> R<bool> {
         Some(p) => Some(projection(p)?),
         None => None,
     };
-    let need_pi = || pi.clone().ok_or_else(|| Fail::Format(FormatError::new("abstraction: missing required 'projection'")));
+    let need_pi =
+        || pi.clone().ok_or_else(|| Fail::Format(FormatError::new("abstraction: missing required 'projection'")));
     match kind {
         "congruence" => {
             closed(t, &["kind", "step", "expect"], "congruence")?;
@@ -615,8 +618,10 @@ fn m_abstraction(c: &J) -> R<bool> {
                 "volume_only" => {
                     let v = order_volume_count(&ord, &need_pi()?, 64)?;
                     if let Some(cs) = ex.and_then(|e| e.get("counts")) {
-                        let want: Vec<u128> =
-                            arr(cs, "expect.counts")?.iter().map(|x| idx(x, "counts").map(|u| u as u128)).collect::<R<_>>()?;
+                        let want: Vec<u128> = arr(cs, "expect.counts")?
+                            .iter()
+                            .map(|x| idx(x, "counts").map(|u| u as u128))
+                            .collect::<R<_>>()?;
                         if v.counts() != want.as_slice() {
                             return mism(format!("counts {:?}, expected {want:?}", v.counts()));
                         }
@@ -632,7 +637,8 @@ fn m_abstraction(c: &J) -> R<bool> {
                     compare_quotient(ex, &d)
                 }
                 "weak_acyclic" | "strong_congruent" => {
-                    let m = if mode == "weak_acyclic" { CoarsenMode::WeakAcyclic } else { CoarsenMode::StrongCongruent };
+                    let m =
+                        if mode == "weak_acyclic" { CoarsenMode::WeakAcyclic } else { CoarsenMode::StrongCongruent };
                     let cert = CoarsenCert::verify(&ord, &need_pi()?, m)?;
                     compare_quotient(ex, cert.coarse_order())
                 }
@@ -721,10 +727,7 @@ pub fn check(c: &J) -> R<bool> {
                     }
                     if let Some(pts) = want_ce {
                         if e.counterexample.as_deref() != Some(pts.as_slice()) {
-                            return mism(format!(
-                                "counterexample {:?}, expected {:?}",
-                                e.counterexample, pts
-                            ));
+                            return mism(format!("counterexample {:?}, expected {:?}", e.counterexample, pts));
                         }
                     }
                     Ok(true)

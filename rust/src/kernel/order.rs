@@ -218,7 +218,10 @@ fn strict_cert(rel: &Rel) -> KResult<()> {
             if !row_y.is_subset(row_x)? {
                 for z in row_y.iter() {
                     if !row_x.contains(z)? {
-                        return cert_err(CertDetail::Trans, format!("strict trans fails: {x} < {y} < {z} but not {x} < {z}"));
+                        return cert_err(
+                            CertDetail::Trans,
+                            format!("strict trans fails: {x} < {y} < {z} but not {x} < {z}"),
+                        );
                     }
                 }
             }
@@ -319,8 +322,12 @@ impl AnyOrder {
     pub fn require_order(&self) -> KResult<&Order> {
         match self {
             AnyOrder::Reflexive(o) => Ok(o),
-            AnyOrder::Strict(_) => err(ErrorCode::UncertifiedOrder, "a StrictOrder was given where an Order is required; use to_reflexive"),
-            AnyOrder::Uncertified(_) => err(ErrorCode::UncertifiedOrder, "an uncertified Rel was given where an Order is required"),
+            AnyOrder::Strict(_) => {
+                err(ErrorCode::UncertifiedOrder, "a StrictOrder was given where an Order is required; use to_reflexive")
+            }
+            AnyOrder::Uncertified(_) => {
+                err(ErrorCode::UncertifiedOrder, "an uncertified Rel was given where an Order is required")
+            }
         }
     }
 }
@@ -402,12 +409,7 @@ impl Order2D {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::cast_possible_truncation
-)]
+#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects, clippy::cast_possible_truncation)]
 mod tests {
     use super::*;
 
@@ -487,7 +489,10 @@ mod tests {
         let bad = Rel::from_pairs(2, &[(0, 0)]).unwrap();
         assert_eq!(StrictOrder::strict_order(bad).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Irrefl));
         let cyc = Rel::from_pairs(2, &[(0, 1), (1, 0)]).unwrap();
-        assert_eq!(StrictOrder::strict_order(cyc).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Antisym));
+        assert_eq!(
+            StrictOrder::strict_order(cyc).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::Antisym)
+        );
     }
 
     #[test]

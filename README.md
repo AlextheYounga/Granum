@@ -72,6 +72,7 @@ cargo test --release
 
 # Verify strict static lints (no unsafe, no floats, no unchecked arithmetic)
 cargo clippy --all-targets -- -D warnings
+cargo fmt --all -- --check
 
 # Build the single-claim CLI verifier
 cargo build --release --bin granum_check

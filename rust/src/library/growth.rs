@@ -125,7 +125,9 @@ fn pair_count(k: usize) -> usize {
 
 /// Elements of `m` that are maximal within `m`.
 fn maximal_in(pasts: &[u64], m: u64) -> u64 {
-    members(m).filter(|&x| !members(m).any(|y| pasts.get(y).is_some_and(|p| p & bit(x) != 0))).fold(0, |a, x| a | bit(x))
+    members(m)
+        .filter(|&x| !members(m).any(|y| pasts.get(y).is_some_and(|p| p & bit(x) != 0)))
+        .fold(0, |a, x| a | bit(x))
 }
 
 /// Growth inputs (spec §4.1 `process.input`).
@@ -306,7 +308,9 @@ pub fn labelled_posets(n: usize) -> KResult<Vec<Vec<u64>>> {
     for k in 0..n {
         let mut next = Vec::new();
         for down in &level {
-            let up: Vec<u64> = (0..k).map(|x| (0..k).filter(|&y| down.get(y).copied().unwrap_or(0) & bit(x) != 0).fold(0, |a, y| a | bit(y))).collect();
+            let up: Vec<u64> = (0..k)
+                .map(|x| (0..k).filter(|&y| down.get(y).copied().unwrap_or(0) & bit(x) != 0).fold(0, |a, y| a | bit(y)))
+                .collect();
             for d in 0..bit(k) {
                 if !members(d).all(|x| down.get(x).copied().unwrap_or(0) & !d == 0) {
                     continue;
@@ -441,9 +445,7 @@ pub fn is_2d(p: &Order) -> KResult<bool> {
             let before = |x: usize, y: usize| {
                 p.le(x, y).unwrap_or(false) || (!p.le(y, x).unwrap_or(false) && at(&pos, y) < at(&pos, x))
             };
-            let tr: Vec<usize> = (0..n)
-                .map(|x| (0..n).filter(|&y| y != x && before(y, x)).count())
-                .collect();
+            let tr: Vec<usize> = (0..n).map(|x| (0..n).filter(|&y| y != x && before(y, x)).count()).collect();
             let Ok(tr_perm) = Perm::new(tr) else {
                 if !next_perm(&mut seq) {
                     return Ok(false);
@@ -472,7 +474,9 @@ pub enum Dynamics {
 }
 
 fn binom(n: u64, k: u64) -> KResult<Rat> {
-    Ok(Rat::from_int(i128::try_from(crate::library::poly::binom(n, k)?).map_err(|_| crate::kernel::error::overflow("binom"))?))
+    Ok(Rat::from_int(
+        i128::try_from(crate::library::poly::binom(n, k)?).map_err(|_| crate::kernel::error::overflow("binom"))?,
+    ))
 }
 
 fn rpow(mut x: Rat, mut e: u64) -> KResult<Rat> {
@@ -513,7 +517,9 @@ pub fn transition(d: &Dynamics, k: u64, varpi: u64, m: u64) -> KResult<Rat> {
         Dynamics::Percolation(p) => rpow(*p, m)?.mul(rpow(Rat::ONE.sub(*p)?, k.saturating_sub(varpi))?),
         Dynamics::Csg(t) => {
             let den = csg_lambda(t, k, 0)?;
-            let nz = den.nz().ok_or_else(|| crate::kernel::error::KernelError::new(ErrorCode::DivisionByZero, "λ(k,0) = 0"))?;
+            let nz = den
+                .nz()
+                .ok_or_else(|| crate::kernel::error::KernelError::new(ErrorCode::DivisionByZero, "λ(k,0) = 0"))?;
             csg_lambda(t, varpi, m)?.div(&nz)
         }
     }
@@ -546,7 +552,7 @@ pub fn measure(d: &Dynamics, n: usize) -> KResult<Vec<(GrowState, Rat)>> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#[allow(clippy::indexing_slicing)]
 mod tests {
     use super::*;
     use crate::kernel::process::run;
@@ -558,13 +564,18 @@ mod tests {
         let lab: Vec<usize> = (0..=4).map(|n| labelled_posets(n).unwrap().len()).collect();
         assert_eq!(lab, vec![1, 1, 3, 19, 219]);
         assert_eq!(class_sums(4).unwrap(), (16, 219, 40));
-        let g = Grow { cap: 2, inv: GrowInvariants { order: true, new_maximal: true, old_unchanged: true, natural: true, w: true }, start: GrowState::empty() };
+        let g = Grow {
+            cap: 2,
+            inv: GrowInvariants { order: true, new_maximal: true, old_unchanged: true, natural: true, w: true },
+            start: GrowState::empty(),
+        };
         let t = run(&g, &[GrowInput::Stem(vec![]), GrowInput::Stem(vec![0]), GrowInput::Stem(vec![])]).unwrap();
         assert!(matches!(t.emitted.as_slice(), [Emit::Out(_), Emit::Out(_), Emit::Widen(3)]));
         let bad = run(&g, &[GrowInput::Stem(vec![]), GrowInput::Stem(vec![1])]).unwrap_err();
         assert_eq!((bad.code, bad.step), (ErrorCode::PreconditionFails, Some(2)));
         let p = Rat::ratio(1, 2).unwrap();
-        let total = measure(&Dynamics::Percolation(p), 3).unwrap().iter().try_fold(Rat::ZERO, |a, (_, w)| a.add(*w)).unwrap();
+        let total =
+            measure(&Dynamics::Percolation(p), 3).unwrap().iter().try_fold(Rat::ZERO, |a, (_, w)| a.add(*w)).unwrap();
         assert_eq!(total, Rat::ONE);
     }
 

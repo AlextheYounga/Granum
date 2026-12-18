@@ -96,23 +96,13 @@ impl QtyRat {
     /// `a + b` (site -> kind -> grain checked).
     pub fn add(&self, o: &QtyRat) -> KResult<QtyRat> {
         self.same_type_family(o, "add")?;
-        Ok(QtyRat {
-            val: self.val.add(o.val)?,
-            grain: self.grain.clone(),
-            kind: self.kind,
-            site: self.site.or(o.site),
-        })
+        Ok(QtyRat { val: self.val.add(o.val)?, grain: self.grain.clone(), kind: self.kind, site: self.site.or(o.site) })
     }
 
     /// `a - b` (site -> kind -> grain checked).
     pub fn sub(&self, o: &QtyRat) -> KResult<QtyRat> {
         self.same_type_family(o, "sub")?;
-        Ok(QtyRat {
-            val: self.val.sub(o.val)?,
-            grain: self.grain.clone(),
-            kind: self.kind,
-            site: self.site.or(o.site),
-        })
+        Ok(QtyRat { val: self.val.sub(o.val)?, grain: self.grain.clone(), kind: self.kind, site: self.site.or(o.site) })
     }
 
     /// `a * b`: drops `Kind` to `None`, preserves `site` (cross-site -> `UndeclaredSymmetry`).
@@ -169,10 +159,7 @@ impl GrainMatrix {
         let mut vals = Vec::with_capacity(r);
         for (i, (row_in, row_g)) in entries.iter().zip(&row_grains).enumerate() {
             if row_in.len() != c {
-                return err(
-                    ErrorCode::WidthMismatch,
-                    format!("matrix row {i} length {}, expected {c}", row_in.len()),
-                );
+                return err(ErrorCode::WidthMismatch, format!("matrix row {i} length {}, expected {c}", row_in.len()));
             }
             let mut row = Vec::with_capacity(c);
             for (j, ((v, g_opt), col_g)) in row_in.iter().zip(&col_grains).enumerate() {
@@ -396,10 +383,7 @@ fn check_preserves_form(mat: &GrainMatrix, from_form: &Form, to_form: &Form, det
             }
             let want = f2(from_form, i, j);
             if s != want {
-                return cert_err(
-                    detail,
-                    format!("R^T M R != M at ({i},{j}): got {s}, expected {want}"),
-                );
+                return cert_err(detail, format!("R^T M R != M at ({i},{j}): got {s}, expected {want}"));
             }
         }
     }
@@ -407,15 +391,9 @@ fn check_preserves_form(mat: &GrainMatrix, from_form: &Form, to_form: &Form, det
 }
 
 /// Check `mat(from_stencil) == to_stencil` as finite sets of rational vectors.
-fn check_preserves_stencil(
-    mat: &GrainMatrix,
-    from_stencil: &[Vec<i128>],
-    to_stencil: &[Vec<i128>],
-) -> KResult<()> {
-    let to_set: BTreeSet<Vec<(BigInt, BigInt)>> = to_stencil
-        .iter()
-        .map(|v| v.iter().map(|&x| (BigInt::from_i128(x), BigInt::ONE)).collect())
-        .collect();
+fn check_preserves_stencil(mat: &GrainMatrix, from_stencil: &[Vec<i128>], to_stencil: &[Vec<i128>]) -> KResult<()> {
+    let to_set: BTreeSet<Vec<(BigInt, BigInt)>> =
+        to_stencil.iter().map(|v| v.iter().map(|&x| (BigInt::from_i128(x), BigInt::ONE)).collect()).collect();
     let mut mapped: BTreeSet<Vec<(BigInt, BigInt)>> = BTreeSet::new();
     for s in from_stencil {
         let rv: Vec<Rat> = s.iter().map(|&x| Rat::from_int(x)).collect();
@@ -508,9 +486,9 @@ impl Space {
 
     /// Look up site `s`.
     pub fn site(&self, s: SiteId) -> KResult<&SiteSpec> {
-        self.sites
-            .get(s.0)
-            .ok_or_else(|| crate::kernel::error::KernelError::new(ErrorCode::WidthMismatch, format!("invalid site {s}")))
+        self.sites.get(s.0).ok_or_else(|| {
+            crate::kernel::error::KernelError::new(ErrorCode::WidthMismatch, format!("invalid site {s}"))
+        })
     }
 }
 
@@ -603,11 +581,8 @@ impl SymCert {
                     *d = Rat::ONE;
                 }
             }
-            let id_mat = GrainMatrix::from_verified(
-                form.axis_grains().to_vec(),
-                form.axis_grains().to_vec(),
-                id_entries,
-            );
+            let id_mat =
+                GrainMatrix::from_verified(form.axis_grains().to_vec(), form.axis_grains().to_vec(), id_entries);
             let mut elements: Vec<GrainMatrix> = vec![id_mat];
             let mut cursor = 0usize;
             while cursor < elements.len() {
@@ -637,11 +612,7 @@ impl SymCert {
             None
         };
 
-        let kind = if lattice_only {
-            SymKind::Lattice
-        } else {
-            SymKind::Rational { regrain_factor: lcm_all }
-        };
+        let kind = if lattice_only { SymKind::Lattice } else { SymKind::Rational { regrain_factor: lcm_all } };
 
         Ok(SymCert { site, form_id: form.id(), kind, generators, group_order })
     }
@@ -722,16 +693,19 @@ impl TransportCert {
         let mut total_map: Option<GrainMatrix> = None;
         for (idx, edge) in edges.iter().enumerate() {
             if idx > 0 && edges.get(idx.saturating_sub(1)).is_some_and(|prev| prev.to != edge.from) {
-                return cert_err(
-                    CertDetail::SymTransport,
-                    format!("transport path discontinuity at edge {idx}"),
-                );
+                return cert_err(CertDetail::SymTransport, format!("transport path discontinuity at edge {idx}"));
             }
             let s_from = space.site(edge.from).map_err(|e| {
-                crate::kernel::error::KernelError::new(ErrorCode::CertificateInvalid(CertDetail::SymTransport), e.detail)
+                crate::kernel::error::KernelError::new(
+                    ErrorCode::CertificateInvalid(CertDetail::SymTransport),
+                    e.detail,
+                )
             })?;
             let s_to = space.site(edge.to).map_err(|e| {
-                crate::kernel::error::KernelError::new(ErrorCode::CertificateInvalid(CertDetail::SymTransport), e.detail)
+                crate::kernel::error::KernelError::new(
+                    ErrorCode::CertificateInvalid(CertDetail::SymTransport),
+                    e.detail,
+                )
             })?;
             if edge.map.rows() != s_to.form().dim()
                 || edge.map.cols() != s_from.form().dim()
@@ -771,7 +745,10 @@ impl TransportCert {
         let to_form = to_spec.form().id();
         let to_grain = to_spec.form().target_grain().clone();
         let total_map = total_map.ok_or_else(|| {
-            crate::kernel::error::KernelError::new(ErrorCode::CertificateInvalid(CertDetail::SymTransport), "empty path")
+            crate::kernel::error::KernelError::new(
+                ErrorCode::CertificateInvalid(CertDetail::SymTransport),
+                "empty path",
+            )
         })?;
 
         Ok(TransportCert { path, edges, total_map, from_form, from_grain, to_form, to_grain })
@@ -816,11 +793,7 @@ impl TransportCert {
         if q.grain() != &self.from_grain {
             return err(
                 ErrorCode::GrainMismatch,
-                format!(
-                    "transport_quad: expected quadrance grain {}, got {}",
-                    self.from_grain,
-                    q.grain()
-                ),
+                format!("transport_quad: expected quadrance grain {}, got {}", self.from_grain, q.grain()),
             );
         }
         Ok(q.clone().retag_site_and_form(Some(self.to()), Kind::Quad(self.to_form), self.to_grain.clone()))
@@ -896,11 +869,7 @@ pub mod presets {
             tag,
             vec![u.clone(), u.clone(), u],
             u2,
-            vec![
-                vec![z1(1)?, z1(0)?, z1(0)?],
-                vec![z1(0)?, z1(1)?, z1(0)?],
-                vec![z1(0)?, z1(0)?, z1(-1)?],
-            ],
+            vec![vec![z1(1)?, z1(0)?, z1(0)?], vec![z1(0)?, z1(1)?, z1(0)?], vec![z1(0)?, z1(0)?, z1(-1)?]],
         )
     }
 
@@ -967,7 +936,10 @@ mod tests {
         let rot90 = GrainMatrix::new(
             axes.clone(),
             axes.clone(),
-            vec![vec![(Rat::ZERO, None), (Rat::from_int(-1), g1.clone())], vec![(Rat::ONE, g1.clone()), (Rat::ZERO, None)]],
+            vec![
+                vec![(Rat::ZERO, None), (Rat::from_int(-1), g1.clone())],
+                vec![(Rat::ONE, g1.clone()), (Rat::ZERO, None)],
+            ],
         )
         .unwrap();
         let refl = GrainMatrix::new(
@@ -1011,7 +983,10 @@ mod tests {
             None,
             vec![tick(), px()],
             px2,
-            vec![vec![Z::new(1, 4, c2).unwrap(), Z::lit(0).unwrap()], vec![Z::lit(0).unwrap(), Z::new(-1, 4, Grain::one()).unwrap()]],
+            vec![
+                vec![Z::new(1, 4, c2).unwrap(), Z::lit(0).unwrap()],
+                vec![Z::lit(0).unwrap(), Z::new(-1, 4, Grain::one()).unwrap()],
+            ],
         )
         .unwrap();
         let space = Space::homogeneous(form, None).unwrap();
@@ -1040,13 +1015,19 @@ mod tests {
         let id_m = GrainMatrix::new(
             axes.clone(),
             axes.clone(),
-            vec![vec![(Rat::ONE, Some(Grain::one())), (Rat::ZERO, None)], vec![(Rat::ZERO, None), (Rat::ONE, Some(Grain::one()))]],
+            vec![
+                vec![(Rat::ONE, Some(Grain::one())), (Rat::ZERO, None)],
+                vec![(Rat::ZERO, None), (Rat::ONE, Some(Grain::one()))],
+            ],
         )
         .unwrap();
         let rot90 = GrainMatrix::new(
             axes.clone(),
             axes,
-            vec![vec![(Rat::ZERO, None), (Rat::from_int(-1), Some(Grain::one()))], vec![(Rat::ONE, Some(Grain::one())), (Rat::ZERO, None)]],
+            vec![
+                vec![(Rat::ZERO, None), (Rat::from_int(-1), Some(Grain::one()))],
+                vec![(Rat::ONE, Some(Grain::one())), (Rat::ZERO, None)],
+            ],
         )
         .unwrap();
         let tc = TransportCert::verify(

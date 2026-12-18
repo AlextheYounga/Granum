@@ -4,7 +4,7 @@
 
 use super::error::{err, ErrorCode, KResult};
 use super::finset::{index_err, size_err, wide, Fin, Set};
-use super::scalar::{clog2, n_limit, N, MAX_WIDTH};
+use super::scalar::{clog2, n_limit, MAX_WIDTH, N};
 
 /// A multiset over `Fin[n]` with multiplicity width `w`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -149,7 +149,6 @@ impl MSet {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

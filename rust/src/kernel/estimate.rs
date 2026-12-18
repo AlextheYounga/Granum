@@ -337,7 +337,6 @@ impl<T, B> Est<T, B> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::library::rat::Rat;

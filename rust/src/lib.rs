@@ -33,22 +33,22 @@ pub use kernel::finset::{Elem, Fin, Set};
 pub use kernel::fp::{Field, Fp};
 pub use kernel::grain::{FormId, Grain, Kind, SiteId};
 pub use kernel::measure::{Form, Pt};
-pub use kernel::projection::{LossyLedger, Plurality, Projection, RecoverableLedger};
-pub use library::abstraction::{
-    alexandrov_profile, decimate, order_volume_count, verify_vertex_transitive, CoarsenCert,
-    CoarsenMode, CongruenceCert, FiniteMachine, NondetQuotient,
-};
-pub use library::chromo::Colour;
-pub use library::symmetry::{
-    presets, GrainMatrix, QtyRat, SiteSpec, Space, SymCert, SymKind, TransportCert, TransportEdge,
-};
 pub use kernel::multiset::MSet;
 pub use kernel::order::{conv_pair, AnyOrder, Order, Order2D, Perm, StrictOrder};
 pub use kernel::process::{run, Emit, Process, Trace};
+pub use kernel::projection::{LossyLedger, Plurality, Projection, RecoverableLedger};
 pub use kernel::relation::Rel;
 pub use kernel::scalar::{NonZero, Tern, N, Z};
+pub use library::abstraction::{
+    alexandrov_profile, decimate, order_volume_count, verify_vertex_transitive, CoarsenCert, CoarsenMode,
+    CongruenceCert, FiniteMachine, NondetQuotient,
+};
+pub use library::chromo::Colour;
 pub use library::field::ExactField;
 pub use library::rat::Rat;
+pub use library::symmetry::{
+    presets, GrainMatrix, QtyRat, SiteSpec, Space, SymCert, SymKind, TransportCert, TransportEdge,
+};
 
 #[cfg(test)]
 mod source_scan {
@@ -109,9 +109,15 @@ mod source_scan {
     #[test]
     fn source_list_is_complete() {
         // Guard against adding a module without scanning it.
-        let n = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/kernel")).map(|d| d.count()).unwrap_or(0)
-            .saturating_add(std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/library")).map(|d| d.count()).unwrap_or(0))
-            .saturating_add(std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/checker")).map(|d| d.count()).unwrap_or(0));
+        let n = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/kernel"))
+            .map(|d| d.count())
+            .unwrap_or(0)
+            .saturating_add(
+                std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/library")).map(|d| d.count()).unwrap_or(0),
+            )
+            .saturating_add(
+                std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/checker")).map(|d| d.count()).unwrap_or(0),
+            );
         assert_eq!(n.saturating_add(2), SOURCES.len());
     }
 }

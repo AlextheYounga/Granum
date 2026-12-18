@@ -524,9 +524,10 @@ pub struct SosCert<F: ExactField> {
 /// `(x - 1)² = x² - 2x + 1` has constant term `+1` yet vanishes at `x = 1`.
 fn has_explicit_positive_constant<F: ExactField + Positive>(cert: &SosCert<F>) -> bool {
     match &cert.multiplier_sos {
-        Some(ms) => ms.terms.iter().any(|(c, s)| {
-            c.positive() && s.as_poly().and_then(Poly::as_constant).is_some_and(|k| !k.is_zero())
-        }),
+        Some(ms) => ms
+            .terms
+            .iter()
+            .any(|(c, s)| c.positive() && s.as_poly().and_then(Poly::as_constant).is_some_and(|k| !k.is_zero())),
         None => cert.multiplier.as_poly().and_then(Poly::as_constant).is_some_and(|c| c.positive()),
     }
 }
@@ -561,7 +562,10 @@ pub fn sos_check<F: ExactField + Positive + fmt::Display>(
     };
     for u in &cert.uses_hypotheses {
         if !declared_nonzero.iter().any(|h| h.eq_exact(u)) {
-            return cert_err(CertDetail::Sos, format!("uses_hypotheses entry {u} is not a declared nonzero hypothesis"));
+            return cert_err(
+                CertDetail::Sos,
+                format!("uses_hypotheses entry {u} is not a declared nonzero hypothesis"),
+            );
         }
     }
     check_den(target, &declared_nz_polys, "target")?;
@@ -582,15 +586,20 @@ pub fn sos_check<F: ExactField + Positive + fmt::Display>(
     }
     if !has_explicit_positive_constant(cert) {
         if cert.uses_hypotheses.is_empty() {
-            return cert_err(CertDetail::Sos, "multiplier has no explicit positive constant square: uses_hypotheses is required");
+            return cert_err(
+                CertDetail::Sos,
+                "multiplier has no explicit positive constant square: uses_hypotheses is required",
+            );
         }
         let used_polys: Vec<Poly<F>> = cert.uses_hypotheses.iter().map(|u| u.num().clone()).collect();
         check_den(m, &used_polys, "multiplier")?;
         let m_derived = nz_derive(m.num(), NzDomain::Q, &used_polys, &[]).is_ok();
         let sq_derived = cert.multiplier_sos.as_ref().is_some_and(|ms| {
-            ms.terms
-                .iter()
-                .any(|(c, s)| c.positive() && check_den(s, &used_polys, "multiplier_sos").is_ok() && nz_derive(s.num(), NzDomain::Q, &used_polys, &[]).is_ok())
+            ms.terms.iter().any(|(c, s)| {
+                c.positive()
+                    && check_den(s, &used_polys, "multiplier_sos").is_ok()
+                    && nz_derive(s.num(), NzDomain::Q, &used_polys, &[]).is_ok()
+            })
         });
         if !m_derived && !sq_derived {
             return cert_err(CertDetail::Sos, "uses_hypotheses does not derive multiplier ≠ 0");
@@ -657,8 +666,11 @@ pub fn grid_check(
                 GridPoint::Checked(true) => got.checked = bump(got.checked)?,
                 GridPoint::Checked(false) => {
                     // The first failing point in declared range order is reported.
-                    return Err(KernelError::new(ErrorCode::CertificateInvalid(CertDetail::Grid), format!("grid counterexample at {pt:?}"))
-                        .with_point(pt));
+                    return Err(KernelError::new(
+                        ErrorCode::CertificateInvalid(CertDetail::Grid),
+                        format!("grid counterexample at {pt:?}"),
+                    )
+                    .with_point(pt));
                 }
             }
             let mut i = ranges.len();
@@ -688,7 +700,7 @@ pub fn grid_check(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod tests {
     use super::*;
     use crate::library::rat::Rat;
@@ -741,7 +753,11 @@ mod tests {
         let m = m_parts.iter().fold(k(0), |a, p| a.add(&sq(p)).unwrap());
         let dot = u1.mul(&v1).unwrap().add(&u2.mul(&v2).unwrap()).unwrap();
         let s = k(1).sub(&sq(&dot).div(&NonZero::new(m.clone()).unwrap()).unwrap()).unwrap();
-        let cross = if wrong { u1.mul(&v2).unwrap().add(&u2.mul(&v1).unwrap()).unwrap() } else { u1.mul(&v2).unwrap().sub(&u2.mul(&v1).unwrap()).unwrap() };
+        let cross = if wrong {
+            u1.mul(&v2).unwrap().add(&u2.mul(&v1).unwrap()).unwrap()
+        } else {
+            u1.mul(&v2).unwrap().sub(&u2.mul(&v1).unwrap()).unwrap()
+        };
         let one = Rat::ONE;
         let cert = SosCert {
             multiplier: m,
@@ -816,20 +832,41 @@ mod tests {
         let h2 = h.scale(&Rat::from_int(2)).unwrap();
         let c2 = FactorCert { hyp: h2.clone(), c: Rat::from_int(2), factors: vec![p(x.clone()), p(y.clone())] };
         nz_derive(&p(y.clone()), NzDomain::Q, std::slice::from_ref(&h2), &[c2]).unwrap();
-        assert_eq!(nz_derive(&p(x.clone()), NzDomain::Z, std::slice::from_ref(&h), &[bad]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Witness));
+        assert_eq!(
+            nz_derive(&p(x.clone()), NzDomain::Z, std::slice::from_ref(&h), &[bad]).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::Witness)
+        );
         // In Z/6 (zero divisors: 2·3 = 0) neither the factor rule nor the product
         // rule licenses division, and zero-divisor multiples (2, 2·hx, 6) are refused.
         let cert6 = FactorCert { hyp: h.clone(), c: Rat::ONE, factors: vec![p(x.clone()), p(y.clone())] };
-        assert_eq!(nz_derive(&p(x.clone()), NzDomain::ZMod(6), std::slice::from_ref(&h), &[cert6]).unwrap_err().code, ErrorCode::DivisionByZero);
-        assert_eq!(nz_derive(&hx.mul(&hy).unwrap(), NzDomain::ZMod(6), &hyps, &[]).unwrap_err().code, ErrorCode::DivisionByZero);
-        assert_eq!(nz_derive(&Poly::constant(Rat::from_int(2)), NzDomain::ZMod(6), &[], &[]).unwrap_err().code, ErrorCode::DivisionByZero);
-        assert_eq!(nz_derive(&Poly::constant(Rat::from_int(6)), NzDomain::ZMod(6), &[], &[]).unwrap_err().code, ErrorCode::DivisionByZero);
-        assert_eq!(nz_derive(&hx.scale(&Rat::from_int(2)).unwrap(), NzDomain::ZMod(6), &hyps, &[]).unwrap_err().code, ErrorCode::DivisionByZero);
+        assert_eq!(
+            nz_derive(&p(x.clone()), NzDomain::ZMod(6), std::slice::from_ref(&h), &[cert6]).unwrap_err().code,
+            ErrorCode::DivisionByZero
+        );
+        assert_eq!(
+            nz_derive(&hx.mul(&hy).unwrap(), NzDomain::ZMod(6), &hyps, &[]).unwrap_err().code,
+            ErrorCode::DivisionByZero
+        );
+        assert_eq!(
+            nz_derive(&Poly::constant(Rat::from_int(2)), NzDomain::ZMod(6), &[], &[]).unwrap_err().code,
+            ErrorCode::DivisionByZero
+        );
+        assert_eq!(
+            nz_derive(&Poly::constant(Rat::from_int(6)), NzDomain::ZMod(6), &[], &[]).unwrap_err().code,
+            ErrorCode::DivisionByZero
+        );
+        assert_eq!(
+            nz_derive(&hx.scale(&Rat::from_int(2)).unwrap(), NzDomain::ZMod(6), &hyps, &[]).unwrap_err().code,
+            ErrorCode::DivisionByZero
+        );
         nz_derive(&hx, NzDomain::ZMod(6), &hyps, &[]).unwrap(); // unit multiple (1) still applies
         nz_derive(&hx.scale(&Rat::from_int(5)).unwrap(), NzDomain::ZMod(6), &hyps, &[]).unwrap(); // 5 is a unit mod 6
-        // rule 6 with a computed factorization (no certificate): x | x·y, multiplied out
+                                                                                                  // rule 6 with a computed factorization (no certificate): x | x·y, multiplied out
         nz_derive(&p(x.clone()), NzDomain::Q, std::slice::from_ref(&h), &[]).unwrap();
-        assert_eq!(nz_derive(&p(x.clone()), NzDomain::ZMod(6), std::slice::from_ref(&h), &[]).unwrap_err().code, ErrorCode::DivisionByZero);
+        assert_eq!(
+            nz_derive(&p(x.clone()), NzDomain::ZMod(6), std::slice::from_ref(&h), &[]).unwrap_err().code,
+            ErrorCode::DivisionByZero
+        );
         assert!(NzDomain::Fp(7).integral() && !NzDomain::ZMod(6).integral() && !NzDomain::Fp(6).integral());
     }
 
@@ -890,7 +927,10 @@ mod tests {
             constraints: vec![],
             uses_hypotheses: vec![],
         };
-        assert_eq!(sos_check(&target, &cert_uncond, &[], &[]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Sos));
+        assert_eq!(
+            sos_check(&target, &cert_uncond, &[], &[]).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::Sos)
+        );
 
         let cert_unrel = SosCert {
             multiplier: m.clone(),
@@ -899,7 +939,10 @@ mod tests {
             constraints: vec![],
             uses_hypotheses: vec![a.clone()],
         };
-        assert_eq!(sos_check(&target, &cert_unrel, &[a], &[]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Sos));
+        assert_eq!(
+            sos_check(&target, &cert_unrel, &[a], &[]).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::Sos)
+        );
 
         let cert_ok = SosCert {
             multiplier: m,

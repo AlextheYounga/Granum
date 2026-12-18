@@ -29,7 +29,7 @@ use std::rc::Rc;
 use crate::kernel::error::KResult;
 use crate::kernel::scalar::IsZero;
 use crate::library::{chromo, mpoly, poly};
-use crate::{run, FormatError, Emit, ErrorCode, ExactField, Field, Fp, KernelError, NonZero, Process, Rat};
+use crate::{run, Emit, ErrorCode, ExactField, Field, FormatError, Fp, KernelError, NonZero, Process, Rat};
 
 use super::common::{self, *};
 
@@ -133,7 +133,10 @@ impl Dom for QW {
         let r = match v {
             J::Num(s) | J::Str(s) => {
                 if s.contains('.') || s.contains('e') || s.contains('E') {
-                    return Err(KernelError::new(ErrorCode::FloatLiteral, format!("float/decimal literal {v:?} is forbidden")));
+                    return Err(KernelError::new(
+                        ErrorCode::FloatLiteral,
+                        format!("float/decimal literal {v:?} is forbidden"),
+                    ));
                 }
                 parse_rat_str(s)?
             }
@@ -159,7 +162,8 @@ impl Dom for Fp {
             _ => v.int(),
         }
         .ok_or_else(|| KernelError::new(ErrorCode::NotCanonical, "non-integer F_p literal"))?;
-        let n = u64::try_from(n).map_err(|_| KernelError::new(ErrorCode::NotCanonical, format!("{n} not canonical")))?;
+        let n =
+            u64::try_from(n).map_err(|_| KernelError::new(ErrorCode::NotCanonical, format!("{n} not canonical")))?;
         f.elem(n)
     }
     fn to_int(&self) -> Option<i128> {
@@ -258,14 +262,22 @@ fn vec_bin<F: Dom>(op: char, a: &V<F>, b: &V<F>) -> R<V<F>> {
         ('+', V::L(_), V::L(_)) => {
             let (x, y) = (flat(a)?, flat(b)?);
             if x.len() != y.len() {
-                return Err(KernelError::new(ErrorCode::WidthMismatch, format!("vector length mismatch: {} vs {}", x.len(), y.len())).into());
+                return Err(KernelError::new(
+                    ErrorCode::WidthMismatch,
+                    format!("vector length mismatch: {} vs {}", x.len(), y.len()),
+                )
+                .into());
             }
             Ok(vecv(x.iter().zip(&y).map(|(p, q)| p.add(q)).collect::<KResult<_>>()?))
         }
         ('-', V::L(_), V::L(_)) => {
             let (x, y) = (flat(a)?, flat(b)?);
             if x.len() != y.len() {
-                return Err(KernelError::new(ErrorCode::WidthMismatch, format!("vector length mismatch: {} vs {}", x.len(), y.len())).into());
+                return Err(KernelError::new(
+                    ErrorCode::WidthMismatch,
+                    format!("vector length mismatch: {} vs {}", x.len(), y.len()),
+                )
+                .into());
             }
             Ok(vecv(x.iter().zip(&y).map(|(p, q)| p.sub(q)).collect::<KResult<_>>()?))
         }
@@ -326,7 +338,8 @@ impl<F: Dom> Ev<'_, F> {
 
     fn call(&self, name: &str, a: &[V<F>]) -> R<V<F>> {
         let c = self.c;
-        let arg = |i: usize| a.get(i).ok_or_else(|| Fail::Format(FormatError::new(format!("{name}: missing argument {i}"))));
+        let arg =
+            |i: usize| a.get(i).ok_or_else(|| Fail::Format(FormatError::new(format!("{name}: missing argument {i}"))));
         let f = |i: usize| flat(arg(i)?);
         let s = |x: F| Ok(V::S(x));
         use crate::Colour as C;
@@ -538,23 +551,34 @@ impl Dom for ZW {
 
 fn m_compute_zmod(c: &J, d: &J) -> R<()> {
     let nj = d.get("n").ok_or_else(|| Fail::Format(FormatError::new("Zmod needs n")))?;
-    let n_i128 = nj.int().ok_or_else(|| Fail::Kernel(KernelError::new(ErrorCode::Overflow, "Zmod modulus n out of u64 range")))?;
-    let n = u64::try_from(n_i128).map_err(|_| Fail::Kernel(KernelError::new(ErrorCode::Overflow, format!("Zmod modulus {n_i128} out of u64 range"))))?;
+    let n_i128 = nj
+        .int()
+        .ok_or_else(|| Fail::Kernel(KernelError::new(ErrorCode::Overflow, "Zmod modulus n out of u64 range")))?;
+    let n = u64::try_from(n_i128).map_err(|_| {
+        Fail::Kernel(KernelError::new(ErrorCode::Overflow, format!("Zmod modulus {n_i128} out of u64 range")))
+    })?;
     let mut witnesses = Vec::new();
     for pair in c.get("inverse_witness").map(J::arr).unwrap_or(&[]) {
         let p = pair.arr();
         if p.len() != 2 {
             return Err(Fail::Format(FormatError::new("inverse_witness entry must be a 2-element array")));
         }
-        let a_i = p[0].int().ok_or_else(|| Fail::Kernel(KernelError::new(ErrorCode::Overflow, "inverse_witness entry out of u64 range")))?;
-        let b_i = p[1].int().ok_or_else(|| Fail::Kernel(KernelError::new(ErrorCode::Overflow, "inverse_witness entry out of u64 range")))?;
-        let a = u64::try_from(a_i).map_err(|_| Fail::Kernel(KernelError::new(ErrorCode::Overflow, format!("inverse_witness {a_i} out of u64 range"))))?;
-        let b = u64::try_from(b_i).map_err(|_| Fail::Kernel(KernelError::new(ErrorCode::Overflow, format!("inverse_witness {b_i} out of u64 range"))))?;
+        let a_i = p[0].int().ok_or_else(|| {
+            Fail::Kernel(KernelError::new(ErrorCode::Overflow, "inverse_witness entry out of u64 range"))
+        })?;
+        let b_i = p[1].int().ok_or_else(|| {
+            Fail::Kernel(KernelError::new(ErrorCode::Overflow, "inverse_witness entry out of u64 range"))
+        })?;
+        let a = u64::try_from(a_i).map_err(|_| {
+            Fail::Kernel(KernelError::new(ErrorCode::Overflow, format!("inverse_witness {a_i} out of u64 range")))
+        })?;
+        let b = u64::try_from(b_i).map_err(|_| {
+            Fail::Kernel(KernelError::new(ErrorCode::Overflow, format!("inverse_witness {b_i} out of u64 range")))
+        })?;
         witnesses.push((a, b));
     }
     compute::<ZW>(&ZCtx { n, witnesses: Rc::new(witnesses) }, c)
 }
-
 
 // ----------------------------------------------------------------------------- typed compute
 
@@ -677,7 +701,10 @@ fn typed_ev(env: &BTreeMap<String, TV>, e: &E) -> R<TV> {
                 }
                 "regrain" => {
                     if a.len() != 2 {
-                        return Err(Fail::Format(FormatError::new(format!("regrain takes 2 arguments, got {}", a.len()))));
+                        return Err(Fail::Format(FormatError::new(format!(
+                            "regrain takes 2 arguments, got {}",
+                            a.len()
+                        ))));
                     }
                     let m = sc(a[0].clone())?.value();
                     sc(a[1].clone())?.regrain(u64::try_from(m).map_err(|_| Fail::Mismatch("regrain factor".into()))?)?
@@ -719,29 +746,41 @@ fn m_compute_typed(c: &J) -> R<()> {
     };
     let mut env: BTreeMap<String, TV> = BTreeMap::new();
     for (k, v) in c.get("inputs").map(J::obj).unwrap_or(&[]) {
-        let t = types.get("inputs").and_then(|t| t.get(k)).ok_or_else(|| Fail::Mismatch(format!("input {k} has no declared type")))?;
+        let t = types
+            .get("inputs")
+            .and_then(|t| t.get(k))
+            .ok_or_else(|| Fail::Mismatch(format!("input {k} has no declared type")))?;
         if t.get("carrier").map_or("Z", J::str) != "Z" {
             return Err(Fail::Unsupported(format!("carrier {:?}", t.get("carrier").map(J::str))));
         }
-        let w_i = t.get("width").and_then(J::int).ok_or_else(|| Fail::Format(FormatError::new(format!("input {k} missing width"))))?;
-        let w = u32::try_from(w_i).map_err(|_| Fail::Kernel(KernelError::new(ErrorCode::Overflow, format!("width {w_i} out of u32 range"))))?;
+        let w_i = t
+            .get("width")
+            .and_then(J::int)
+            .ok_or_else(|| Fail::Format(FormatError::new(format!("input {k} missing width"))))?;
+        let w = u32::try_from(w_i).map_err(|_| {
+            Fail::Kernel(KernelError::new(ErrorCode::Overflow, format!("width {w_i} out of u32 range")))
+        })?;
         let g = parse_grain(t.get("grain").map_or("1", J::str))?;
         let kind_opt = match t.get("kind").map(J::str) {
             Some(ks) => Some(parse_kind(ks, &g)?),
             None => None,
         };
         let mk = |x: &J| -> R<Z> {
-            let mut z = Z::new(x.int().ok_or_else(|| Fail::Mismatch("typed input must be an integer".into()))?, w, g.clone())?;
+            let mut z =
+                Z::new(x.int().ok_or_else(|| Fail::Mismatch("typed input must be an integer".into()))?, w, g.clone())?;
             check_dom(&z)?;
             if let Some(kind) = kind_opt {
                 z = z.with_kind(kind);
             }
             Ok(z)
         };
-        env.insert(k.clone(), match v {
-            J::Arr(xs) => TV::P(xs.iter().map(mk).collect::<R<_>>()?),
-            x => TV::S(mk(x)?),
-        });
+        env.insert(
+            k.clone(),
+            match v {
+                J::Arr(xs) => TV::P(xs.iter().map(mk).collect::<R<_>>()?),
+                x => TV::S(mk(x)?),
+            },
+        );
     }
     let eval_scalar = |expr_s: &str| -> R<Z> {
         let e = parse_expr_alg(expr_s)?;
@@ -755,7 +794,10 @@ fn m_compute_typed(c: &J) -> R<()> {
         let expr_s = s.str();
         let val = eval_scalar(expr_s)?;
         if val.value() == 0 {
-            return Err(Fail::Kernel(KernelError::new(ErrorCode::DivisionByZero, format!("nonzero hypothesis '{expr_s}' evaluates to 0"))));
+            return Err(Fail::Kernel(KernelError::new(
+                ErrorCode::DivisionByZero,
+                format!("nonzero hypothesis '{expr_s}' evaluates to 0"),
+            )));
         }
         nz_set.push(expr_s.to_string());
     }
@@ -763,7 +805,10 @@ fn m_compute_typed(c: &J) -> R<()> {
         if let Some(J::Arr(items)) = cert.get("factorization") {
             for item in items {
                 let of_s = item.get("of").map(J::str).ok_or_else(|| {
-                    Fail::Kernel(KernelError::new(ErrorCode::CertificateInvalid(crate::CertDetail::Witness), "factorization certificate missing 'of'"))
+                    Fail::Kernel(KernelError::new(
+                        ErrorCode::CertificateInvalid(crate::CertDetail::Witness),
+                        "factorization certificate missing 'of'",
+                    ))
                 })?;
                 if !nz_set.iter().any(|x| x == of_s) {
                     return Err(Fail::Kernel(KernelError::new(
@@ -774,9 +819,8 @@ fn m_compute_typed(c: &J) -> R<()> {
                 let target = eval_scalar(of_s)?;
                 let c_rat = match item.get("c") {
                     None => Rat::ONE,
-                    Some(J::Num(s)) | Some(J::Str(s)) => parse_rat_str(s).map_err(|_| {
-                        Fail::Format(FormatError::new(format!("invalid factorization.c '{s}'")))
-                    })?,
+                    Some(J::Num(s)) | Some(J::Str(s)) => parse_rat_str(s)
+                        .map_err(|_| Fail::Format(FormatError::new(format!("invalid factorization.c '{s}'"))))?,
                     Some(other) => {
                         return Err(Fail::Format(FormatError::new(format!(
                             "factorization.c must be an integer or 'p/q', got {other:?}"
@@ -810,21 +854,38 @@ fn m_compute_typed(c: &J) -> R<()> {
         if let (Some(d), TV::S(z)) = (types.get("declare").and_then(|d| d.get(&name)), &v) {
             if let Some(k) = d.get("kind") {
                 if parse_kind(k.str(), z.grain())? != z.kind() {
-                    return Err(KernelError::new(ErrorCode::KindMismatch, format!("{name}: declared kind {}, derived {:?}", k.str(), z.kind())).into());
+                    return Err(KernelError::new(
+                        ErrorCode::KindMismatch,
+                        format!("{name}: declared kind {}, derived {:?}", k.str(), z.kind()),
+                    )
+                    .into());
                 }
             }
             if let Some(g) = d.get("grain") {
                 if &parse_grain(g.str())? != z.grain() {
-                    return Err(KernelError::new(ErrorCode::GrainMismatch, format!("{name}: declared grain {}, derived {:?}", g.str(), z.grain())).into());
+                    return Err(KernelError::new(
+                        ErrorCode::GrainMismatch,
+                        format!("{name}: declared grain {}, derived {:?}", g.str(), z.grain()),
+                    )
+                    .into());
                 }
             }
             if let Some(wj) = d.get("width") {
-                let w_i = wj.int().ok_or_else(|| Fail::Format(FormatError::new(format!("{name}: declared width must be an integer"))))?;
+                let w_i = wj.int().ok_or_else(|| {
+                    Fail::Format(FormatError::new(format!("{name}: declared width must be an integer")))
+                })?;
                 let w = u32::try_from(w_i).map_err(|_| {
-                    Fail::Kernel(KernelError::new(ErrorCode::WidthMismatch, format!("{name}: declared width {w_i} out of range")))
+                    Fail::Kernel(KernelError::new(
+                        ErrorCode::WidthMismatch,
+                        format!("{name}: declared width {w_i} out of range"),
+                    ))
                 })?;
                 if w < z.width() {
-                    return Err(KernelError::new(ErrorCode::WidthMismatch, format!("{name}: declared width {w} < derived {} (narrow explicitly)", z.width())).into());
+                    return Err(KernelError::new(
+                        ErrorCode::WidthMismatch,
+                        format!("{name}: declared width {w} < derived {} (narrow explicitly)", z.width()),
+                    )
+                    .into());
                 }
             }
         }
@@ -899,7 +960,8 @@ impl ExactField for SymQ {
     fn div(&self, d: &NonZero<SymQ>) -> KResult<SymQ> {
         let d = d.get();
         mpoly::nz_derive(d.f.num(), mpoly::NzDomain::Q, &self.c.hyps, &self.c.certs)?;
-        let nz = NonZero::new(d.f.clone()).ok_or_else(|| KernelError::new(ErrorCode::DivisionByZero, "zero divisor"))?;
+        let nz =
+            NonZero::new(d.f.clone()).ok_or_else(|| KernelError::new(ErrorCode::DivisionByZero, "zero divisor"))?;
         self.wrap(self.f.div(&nz))
     }
     fn eq_exact(&self, o: &SymQ) -> bool {
@@ -979,14 +1041,21 @@ fn truncation(c: &J) -> R<Option<(Vec<(usize, u32)>, u64)>> {
     let mut w = Vec::new();
     let weights_obj = t.get("weights").ok_or_else(|| Fail::Format(FormatError::new("truncate missing 'weights'")))?;
     for (k, v) in weights_obj.obj() {
-        let i = names.iter().position(|n| n == k).ok_or_else(|| Fail::Mismatch(format!("truncate weight for unknown var {k}")))?;
-        let wi = v.int().ok_or_else(|| Fail::Format(FormatError::new(format!("truncate weight for '{k}' out of u32 range"))))?;
-        let wu = u32::try_from(wi).map_err(|_| Fail::Format(FormatError::new(format!("truncate weight {wi} out of u32 range"))))?;
+        let i = names
+            .iter()
+            .position(|n| n == k)
+            .ok_or_else(|| Fail::Mismatch(format!("truncate weight for unknown var {k}")))?;
+        let wi = v
+            .int()
+            .ok_or_else(|| Fail::Format(FormatError::new(format!("truncate weight for '{k}' out of u32 range"))))?;
+        let wu = u32::try_from(wi)
+            .map_err(|_| Fail::Format(FormatError::new(format!("truncate weight {wi} out of u32 range"))))?;
         w.push((i, wu));
     }
     let bj = t.get("below").ok_or_else(|| Fail::Format(FormatError::new("truncate missing 'below'")))?;
     let bi = bj.int().ok_or_else(|| Fail::Format(FormatError::new("truncate 'below' out of u64 range")))?;
-    let below = u64::try_from(bi).map_err(|_| Fail::Format(FormatError::new(format!("truncate below {bi} out of u64 range"))))?;
+    let below = u64::try_from(bi)
+        .map_err(|_| Fail::Format(FormatError::new(format!("truncate below {bi} out of u64 range"))))?;
     Ok(Some((w, below)))
 }
 
@@ -994,13 +1063,16 @@ fn sym_env(c: &J) -> R<SymEnv> {
     let empty = Rc::new(SymCtx { hyps: vec![], certs: vec![] });
     let env0 = sym_base(&empty, c, true)?;
     let ev0 = |s: &str| -> R<mpoly::Poly<Rat>> { Ok(scalar(&eval(&empty, &env0, s)?)?.f.num().clone()) };
-    let hyps: Vec<mpoly::Poly<Rat>> = c.get("nonzero").map(J::arr).unwrap_or(&[]).iter().map(|h| ev0(h.str())).collect::<R<_>>()?;
+    let hyps: Vec<mpoly::Poly<Rat>> =
+        c.get("nonzero").map(J::arr).unwrap_or(&[]).iter().map(|h| ev0(h.str())).collect::<R<_>>()?;
     let mut certs = Vec::new();
     for fc in c.get("certificate").and_then(|x| x.get("factorization")).map(J::arr).unwrap_or(&[]) {
         let of_j = fc.get("of").ok_or_else(|| Fail::Format(FormatError::new("factorization item missing 'of'")))?;
         let of = ev0(of_j.str())?;
         if !hyps.iter().any(|h| h.eq_poly(&of).unwrap_or(false)) {
-            return Err(Fail::Format(FormatError::new("certificate.factorization.of must be one of the claim's nonzero hypotheses")));
+            return Err(Fail::Format(FormatError::new(
+                "certificate.factorization.of must be one of the claim's nonzero hypotheses",
+            )));
         }
         let k = fc.get("c").map_or(Some(Rat::ONE), |k| match k {
             J::Num(s) | J::Str(s) => parse_rat_str(s).ok(),
@@ -1020,34 +1092,37 @@ fn sym_env(c: &J) -> R<SymEnv> {
     }
     let env = sym_base(&ctx, c, false)?;
     let weights = truncation(c)?;
-    let nonzero = c.get("nonzero").map(J::arr).unwrap_or(&[]).iter().map(|h| scalar(&eval(&ctx, &env, h.str())?)).collect::<R<_>>()?;
+    let nonzero = c
+        .get("nonzero")
+        .map(J::arr)
+        .unwrap_or(&[])
+        .iter()
+        .map(|h| scalar(&eval(&ctx, &env, h.str())?))
+        .collect::<R<_>>()?;
     Ok(SymEnv { ctx, env, nonzero, weights })
 }
 
 /// `series{indices, max, table | coeff, monomial}`: `Σ coeff(m)·monomial(m)` over
 /// every index tuple with each index in `0..=max`, dropping terms already at or
 /// above the truncation degree (they cannot affect a truncated identity).
-fn build_series(ctx: &Rc<SymCtx>, env: &BTreeMap<String, V<SymQ>>, sj: &J, w: Option<&(Vec<(usize, u32)>, u64)>) -> R<SymQ> {
+fn build_series(
+    ctx: &Rc<SymCtx>,
+    env: &BTreeMap<String, V<SymQ>>,
+    sj: &J,
+    w: Option<&(Vec<(usize, u32)>, u64)>,
+) -> R<SymQ> {
     let Some(J::Arr(idx_arr)) = sj.get("indices") else {
         return Err(Fail::Format(FormatError::new("series missing 'indices' array")));
     };
     let idx: Vec<String> = idx_arr.iter().map(|x| x.str().to_string()).collect();
-    let max_i = sj
-        .get("max")
-        .and_then(J::int)
-        .ok_or_else(|| Fail::Format(FormatError::new("series missing integer 'max'")))?;
+    let max_i =
+        sj.get("max").and_then(J::int).ok_or_else(|| Fail::Format(FormatError::new("series missing integer 'max'")))?;
     let max = usize::try_from(max_i)
         .map_err(|_| Fail::Format(FormatError::new(format!("series.max {max_i} must be >= 0"))))?;
     if max > 64 {
-        return Err(Fail::Kernel(KernelError::new(
-            ErrorCode::Overflow,
-            format!("series.max {max} exceeds cap 64"),
-        )));
+        return Err(Fail::Kernel(KernelError::new(ErrorCode::Overflow, format!("series.max {max} exceeds cap 64"))));
     }
-    let mono = sj
-        .get("monomial")
-        .ok_or_else(|| Fail::Format(FormatError::new("series missing 'monomial'")))?
-        .str();
+    let mono = sj.get("monomial").ok_or_else(|| Fail::Format(FormatError::new("series missing 'monomial'")))?.str();
     let qc = QCtx { grain: 'Q', lim: None };
     let mut total = SymQ::from_int(ctx, 0)?;
     let mut m = vec![0usize; idx.len()];
@@ -1064,13 +1139,18 @@ fn build_series(ctx: &Rc<SymCtx>, env: &BTreeMap<String, V<SymQ>>, sj: &J, w: Op
                     }
                 }
             }
-            if ok { Some(QW::lit(&qc, cur)?.r) } else { None }
+            if ok {
+                Some(QW::lit(&qc, cur)?.r)
+            } else {
+                None
+            }
         } else {
             let coeff_s = sj
                 .get("coeff")
                 .ok_or_else(|| Fail::Format(FormatError::new("series requires 'table' or 'coeff'")))?
                 .str();
-            let cenv: BTreeMap<String, V<QW>> = idx.iter().cloned().zip(m.iter().map(|&k| V::S(QW { r: Rat::from_int(k as i128), c: qc }))).collect();
+            let cenv: BTreeMap<String, V<QW>> =
+                idx.iter().cloned().zip(m.iter().map(|&k| V::S(QW { r: Rat::from_int(k as i128), c: qc }))).collect();
             Some(scalar(&eval(&qc, &cenv, coeff_s)?)?.r)
         };
         if let Some(k) = coeff {
@@ -1159,10 +1239,13 @@ fn sym_same(a: &V<SymQ>, b: &V<SymQ>, w: Option<&(Vec<(usize, u32)>, u64)>) -> R
                 n
             };
             let n = trim(x).max(trim(y));
-            let z = V::S(SymQ::from_int(&match x.first().or(y.first()) {
-                Some(V::S(s)) => s.c.clone(),
-                _ => Rc::new(SymCtx { hyps: vec![], certs: vec![] }),
-            }, 0)?);
+            let z = V::S(SymQ::from_int(
+                &match x.first().or(y.first()) {
+                    Some(V::S(s)) => s.c.clone(),
+                    _ => Rc::new(SymCtx { hyps: vec![], certs: vec![] }),
+                },
+                0,
+            )?);
             for i in 0..n {
                 sym_same(x.get(i).unwrap_or(&z), y.get(i).unwrap_or(&z), w)?;
             }
@@ -1212,7 +1295,13 @@ fn m_sos(c: &J) -> R<()> {
         }
     }
     let uses = cert.get("uses_hypotheses").map(J::arr).unwrap_or(&[]).iter().map(|u| ev(u.str())).collect::<R<_>>()?;
-    let sc = mpoly::SosCert { multiplier, multiplier_sos, squares: sos_terms(&se, cert.get("squares"))?, constraints, uses_hypotheses: uses };
+    let sc = mpoly::SosCert {
+        multiplier,
+        multiplier_sos,
+        squares: sos_terms(&se, cert.get("squares"))?,
+        constraints,
+        uses_hypotheses: uses,
+    };
     let declared_nz: Vec<mpoly::RatFn<Rat>> = se.nonzero.iter().map(|x| x.f.clone()).collect();
     let declared_nonneg: Vec<mpoly::RatFn<Rat>> = match c.get("assumptions_nonneg") {
         None => Vec::new(),
@@ -1234,7 +1323,9 @@ fn m_sos(c: &J) -> R<()> {
 /// 1024-bit BigInt coefficient overflow in the symbolic engine is a v0 backing limit, not a verdict.
 fn symbolic(r: R<()>) -> R<()> {
     match r {
-        Err(Fail::Kernel(e)) if e.code == ErrorCode::Overflow => Err(Fail::Unsupported(format!("1024-bit BigInt coefficient overflow in symbolic engine: {e}"))),
+        Err(Fail::Kernel(e)) if e.code == ErrorCode::Overflow => {
+            Err(Fail::Unsupported(format!("1024-bit BigInt coefficient overflow in symbolic engine: {e}")))
+        }
         o => o,
     }
 }
@@ -1335,7 +1426,9 @@ fn m_compute(c: &J) -> R<()> {
 /// error (the schema closes it); extra `params` are schema-valid and ignored.
 fn est_literal<F: Dom>(ctx: &F::Ctx, v: &J) -> R<crate::Est<Rat>> {
     use crate::{Bound, Est};
-    let rat = |j: &J| -> R<Rat> { F::lit(ctx, j)?.to_rat().ok_or_else(|| Fail::Unsupported("Est literal outside a rational domain".into())) };
+    let rat = |j: &J| -> R<Rat> {
+        F::lit(ctx, j)?.to_rat().ok_or_else(|| Fail::Unsupported("Est literal outside a rational domain".into()))
+    };
     let value = rat(v.get("est").unwrap_or(&J::Null))?;
     let n = v.get("n").and_then(J::int).ok_or_else(|| Fail::Unsupported("Est literal without n".into()))?;
     let n = u64::try_from(n).map_err(|_| KernelError::new(ErrorCode::NotInGrain, "Est n must be a Count"))?;
@@ -1347,15 +1440,25 @@ fn est_literal<F: Dom>(ctx: &F::Ctx, v: &J) -> R<crate::Est<Rat>> {
                 return Err(Fail::Format(FormatError::new(format!("est bound key '{k}': a bound object is {{estimator, params}} only (a bound written in a claim is not a certificate, A4.3)"))));
             }
             let name = b.get("estimator").map_or("", J::str);
-            let entry = crate::library::estreg::lookup(name).ok_or_else(|| Fail::Mismatch(format!("unknown estimator '{name}' (not in the registry)")))?;
+            let entry = crate::library::estreg::lookup(name)
+                .ok_or_else(|| Fail::Mismatch(format!("unknown estimator '{name}' (not in the registry)")))?;
             let ps = entry
                 .params()
                 .iter()
-                .map(|p| b.get("params").and_then(|q| q.get(p)).ok_or_else(|| Fail::Mismatch(format!("estimator '{name}' needs param '{p}'"))).and_then(rat))
+                .map(|p| {
+                    b.get("params")
+                        .and_then(|q| q.get(p))
+                        .ok_or_else(|| Fail::Mismatch(format!("estimator '{name}' needs param '{p}'")))
+                        .and_then(rat)
+                })
                 .collect::<R<Vec<Rat>>>()?;
             Some(entry.bound(&ps)?)
         }
-        Some(o) => return Err(Fail::Format(FormatError::new(format!("est bound must be [lo, hi] or {{estimator, params}}, got {o:?}")))),
+        Some(o) => {
+            return Err(Fail::Format(FormatError::new(format!(
+                "est bound must be [lo, hi] or {{estimator, params}}, got {o:?}"
+            ))))
+        }
     };
     Ok(Est::from_parts(value, n, bound, "est")?)
 }
@@ -1387,7 +1490,11 @@ fn run_lets_v02<F: Dom>(
 ) -> R<()> {
     use crate::library::estcmp::{self, Span};
     for l in lets.arr() {
-        let pair = l.arr(); if pair.len() != 2 { return Err(Fail::Format(FormatError::new("let entry must be a [name, expr] pair"))); } let (name, src) = (pair[0].str().to_string(), pair[1].str());
+        let pair = l.arr();
+        if pair.len() != 2 {
+            return Err(Fail::Format(FormatError::new("let entry must be a [name, expr] pair")));
+        }
+        let (name, src) = (pair[0].str().to_string(), pair[1].str());
         let e = parse_expr_alg(src)?;
         if let E::Call(f, args) = &e {
             if COMPARISONS.contains(&f.as_str()) {
@@ -1404,7 +1511,9 @@ fn run_lets_v02<F: Dom>(
                         }
                     }
                     let x = scalar(&Ev { c, env }.ev(a)?)?;
-                    x.to_rat().map(Span::exact).ok_or_else(|| Fail::Unsupported("comparison outside a rational domain".into()))
+                    x.to_rat()
+                        .map(Span::exact)
+                        .ok_or_else(|| Fail::Unsupported("comparison outside a rational domain".into()))
                 };
                 let (x, y) = (span(&args[0])?, span(&args[1])?);
                 let t = match f.as_str() {
@@ -1425,7 +1534,11 @@ fn run_lets_v02<F: Dom>(
                     return Err(Fail::Unsupported("a comparison result used in an expression".into()));
                 }
                 None if ests.contains_key(n) => {
-                    return Err(KernelError::new(ErrorCode::EstimateAsExact(None), format!("Est '{n}' used as an exact value in {src:?}")).into());
+                    return Err(KernelError::new(
+                        ErrorCode::EstimateAsExact(None),
+                        format!("Est '{n}' used as an exact value in {src:?}"),
+                    )
+                    .into());
                 }
                 None => {}
             }
@@ -1460,16 +1573,24 @@ fn compute<F: Dom>(ctx: &F::Ctx, c: &J) -> R<()> {
     }
     // Verify any declared certificate.factorization items against the concrete environment.
     for fc in c.get("certificate").and_then(|x| x.get("factorization")).map(J::arr).unwrap_or(&[]) {
-        let of_src = fc.get("of").ok_or_else(|| Fail::Format(FormatError::new("certificate.factorization item missing 'of'")))?.str();
+        let of_src = fc
+            .get("of")
+            .ok_or_else(|| Fail::Format(FormatError::new("certificate.factorization item missing 'of'")))?
+            .str();
         let of = scalar(&eval(ctx, &env, of_src)?)?;
         if !nz_vals.iter().any(|z| same(&V::S(z.clone()), &V::S(of.clone()))) {
-            return Err(Fail::Format(FormatError::new("certificate.factorization.of must be one of the claim's nonzero hypotheses")));
+            return Err(Fail::Format(FormatError::new(
+                "certificate.factorization.of must be one of the claim's nonzero hypotheses",
+            )));
         }
         let mut prod = match fc.get("c") {
             Some(j) => F::lit(ctx, j)?,
             None => F::from_int(ctx, 1)?,
         };
-        let factors_j = fc.get("factors").ok_or_else(|| Fail::Format(FormatError::new("certificate.factorization item missing 'factors'")))?.arr();
+        let factors_j = fc
+            .get("factors")
+            .ok_or_else(|| Fail::Format(FormatError::new("certificate.factorization item missing 'factors'")))?
+            .arr();
         for f in factors_j {
             let fv = scalar(&eval(ctx, &env, f.str())?)?;
             prod = prod.mul(&fv)?;
@@ -1478,7 +1599,8 @@ fn compute<F: Dom>(ctx: &F::Ctx, c: &J) -> R<()> {
             return Err(KernelError::new(
                 ErrorCode::CertificateInvalid(crate::CertDetail::Witness),
                 format!("factorization certificate for {of_src} does not multiply out"),
-            ).into());
+            )
+            .into());
         }
     }
     if spec_v02_shapes() {
@@ -1518,14 +1640,20 @@ fn grid<F: Dom>(ctx: &F::Ctx, c: &J) -> R<()> {
     // Bounded quantifiers only: every range must be a finite integer box.
     let mut names = Vec::new();
     let mut ranges = Vec::new();
-    for (k, v) in c.get("ranges").ok_or_else(|| Fail::Format(FormatError::new("grid: missing required 'ranges'")))?.obj() {
+    for (k, v) in
+        c.get("ranges").ok_or_else(|| Fail::Format(FormatError::new("grid: missing required 'ranges'")))?.obj()
+    {
         match (v.arr().first().and_then(J::int), v.arr().get(1).and_then(J::int)) {
             (Some(lo), Some(hi)) if v.arr().len() == 2 => {
                 names.push(k.clone());
                 ranges.push((lo, hi));
             }
             _ => {
-                return Err(KernelError::new(ErrorCode::UnboundedQuantifier, format!("range of {k} is not a finite box")).into());
+                return Err(KernelError::new(
+                    ErrorCode::UnboundedQuantifier,
+                    format!("range of {k} is not a finite box"),
+                )
+                .into());
             }
         }
     }
@@ -1539,8 +1667,10 @@ fn grid<F: Dom>(ctx: &F::Ctx, c: &J) -> R<()> {
         .and_then(J::int)
         .ok_or_else(|| Fail::Format(FormatError::new("grid.expect: missing integer 'skipped'")))?;
     let want = mpoly::GridCounts {
-        checked: u128::try_from(checked_i).map_err(|_| Fail::Format(FormatError::new("grid.expect.checked must be >= 0")))?,
-        skipped: u128::try_from(skipped_i).map_err(|_| Fail::Format(FormatError::new("grid.expect.skipped must be >= 0")))?,
+        checked: u128::try_from(checked_i)
+            .map_err(|_| Fail::Format(FormatError::new("grid.expect.checked must be >= 0")))?,
+        skipped: u128::try_from(skipped_i)
+            .map_err(|_| Fail::Format(FormatError::new("grid.expect.skipped must be >= 0")))?,
     };
     let side: std::cell::RefCell<Option<Fail>> = std::cell::RefCell::new(None);
     let point = |pt: &[i128]| -> KResult<mpoly::GridPoint> {
@@ -1604,7 +1734,12 @@ struct GProc<'a, F: Dom> {
 
 impl<F: Dom> GProc<'_, F> {
     fn env(&self, s: &[F], i: &[F]) -> BTreeMap<String, V<F>> {
-        self.vars.iter().cloned().zip(s.iter().cloned().map(V::S)).chain(self.inames.iter().cloned().zip(i.iter().cloned().map(V::S))).collect()
+        self.vars
+            .iter()
+            .cloned()
+            .zip(s.iter().cloned().map(V::S))
+            .chain(self.inames.iter().cloned().zip(i.iter().cloned().map(V::S)))
+            .collect()
     }
 }
 
@@ -1662,11 +1797,25 @@ fn gproc<'a, F: Dom>(ctx: &'a F::Ctx, c: &J, cell: &'a std::cell::RefCell<Option
         init.push(x);
     }
     let step_obj = c.get("step").ok_or_else(|| Fail::Format(FormatError::new("process: missing required 'step'")))?;
-    let step = vars.iter().map(|v| {
-        let expr_s = step_obj.get(v).ok_or_else(|| Fail::Format(FormatError::new(format!("process.step: missing variable '{v}'"))))?.str();
-        parse_expr_alg(expr_s)
-    }).collect::<R<_>>()?;
-    Ok(GProc { c: ctx, vars, inames: names(c.get("input")), init, step, pre: exprs(c.get("pre_zero"))?, last_error: cell })
+    let step = vars
+        .iter()
+        .map(|v| {
+            let expr_s = step_obj
+                .get(v)
+                .ok_or_else(|| Fail::Format(FormatError::new(format!("process.step: missing variable '{v}'"))))?
+                .str();
+            parse_expr_alg(expr_s)
+        })
+        .collect::<R<_>>()?;
+    Ok(GProc {
+        c: ctx,
+        vars,
+        inames: names(c.get("input")),
+        init,
+        step,
+        pre: exprs(c.get("pre_zero"))?,
+        last_error: cell,
+    })
 }
 
 /// `run{steps, inputs, expect_states}` in the run domain. Returns the states as
@@ -1674,8 +1823,12 @@ fn gproc<'a, F: Dom>(ctx: &'a F::Ctx, c: &J, cell: &'a std::cell::RefCell<Option
 fn proc_run<F: Dom>(ctx: &F::Ctx, c: &J, runj: &J) -> R<Vec<Vec<String>>> {
     let cell = std::cell::RefCell::new(None);
     let p = gproc::<F>(ctx, c, &cell)?;
-    let steps_i = runj.get("steps").and_then(J::int).ok_or_else(|| Fail::Format(FormatError::new("process.run: missing integer 'steps'")))?;
-    let steps = usize::try_from(steps_i).map_err(|_| Fail::Format(FormatError::new(format!("process.run: invalid steps {steps_i}"))))?;
+    let steps_i = runj
+        .get("steps")
+        .and_then(J::int)
+        .ok_or_else(|| Fail::Format(FormatError::new("process.run: missing integer 'steps'")))?;
+    let steps = usize::try_from(steps_i)
+        .map_err(|_| Fail::Format(FormatError::new(format!("process.run: invalid steps {steps_i}"))))?;
     let inputs: Vec<Vec<F>> = match runj.get("inputs") {
         Some(J::Arr(xs)) => {
             if xs.len() != steps {
@@ -1689,7 +1842,9 @@ fn proc_run<F: Dom>(ctx: &F::Ctx, c: &J, runj: &J) -> R<Vec<Vec<String>>> {
                     p.inames
                         .iter()
                         .map(|n| {
-                            let v = o.get(n).ok_or_else(|| Fail::Format(FormatError::new(format!("process.run: input missing '{n}'"))))?;
+                            let v = o.get(n).ok_or_else(|| {
+                                Fail::Format(FormatError::new(format!("process.run: input missing '{n}'")))
+                            })?;
                             Ok(F::lit(ctx, v)?)
                         })
                         .collect::<R<Vec<F>>>()
@@ -1712,8 +1867,11 @@ fn proc_run<F: Dom>(ctx: &F::Ctx, c: &J, runj: &J) -> R<Vec<Vec<String>>> {
     }
     if let Some(exp) = runj.get("expect_states") {
         for (k, want) in exp.obj() {
-            let n: usize = k.parse().map_err(|_| Fail::Format(FormatError::new(format!("invalid expect_states index '{k}'"))))?;
-            let st = states.get(n).ok_or_else(|| Fail::Format(FormatError::new(format!("expect_states index {n} out of range (len {})", states.len()))))?;
+            let n: usize =
+                k.parse().map_err(|_| Fail::Format(FormatError::new(format!("invalid expect_states index '{k}'"))))?;
+            let st = states.get(n).ok_or_else(|| {
+                Fail::Format(FormatError::new(format!("expect_states index {n} out of range (len {})", states.len())))
+            })?;
             let senv = p.env(st, &[]);
             for (var, v) in want.obj() {
                 let w = match v {
@@ -1721,7 +1879,9 @@ fn proc_run<F: Dom>(ctx: &F::Ctx, c: &J, runj: &J) -> R<Vec<Vec<String>>> {
                     other => lit_value(ctx, other)?,
                 };
                 let Some(actual) = senv.get(var) else {
-                    return Err(Fail::Format(FormatError::new(format!("expect_states names unknown state var '{var}'"))));
+                    return Err(Fail::Format(FormatError::new(format!(
+                        "expect_states names unknown state var '{var}'"
+                    ))));
                 };
                 if !same(actual, &w) {
                     return mismatch(format!("state {var} at step {n} = {}, expected {}", show(actual), show(&w)));
@@ -1729,7 +1889,10 @@ fn proc_run<F: Dom>(ctx: &F::Ctx, c: &J, runj: &J) -> R<Vec<Vec<String>>> {
             }
         }
     }
-    Ok(states.iter().map(|s| s.iter().map(|x| x.to_int().map_or_else(|| x.to_string(), |n| n.to_string())).collect()).collect())
+    Ok(states
+        .iter()
+        .map(|s| s.iter().map(|x| x.to_int().map_or_else(|| x.to_string(), |n| n.to_string())).collect())
+        .collect())
 }
 
 /// `conserved` / `base_value` on every run state, read in the claim domain.
@@ -1743,7 +1906,9 @@ fn proc_conserved<G: Dom>(ctx: &G::Ctx, c: &J, states: &[Vec<String>]) -> R<()> 
     for (n, s) in states.iter().enumerate() {
         let v = scalar(&eval(ctx, &env_of(s)?, cons.str())?)?;
         if !v.eq_exact(&b) {
-            return Err(KernelError::new(ErrorCode::InvariantFails, format!("conserved quantity changed at step {n}")).at_step(n as u64).into());
+            return Err(KernelError::new(ErrorCode::InvariantFails, format!("conserved quantity changed at step {n}"))
+                .at_step(n as u64)
+                .into());
         }
     }
     Ok(())
@@ -1766,10 +1931,8 @@ fn proc_inductive(c: &J) -> R<()> {
     let mut next = env.clone();
     let step_obj = c.get("step").ok_or_else(|| Fail::Format(FormatError::new("process: missing required 'step'")))?;
     for v in &vars {
-        let sv = step_obj
-            .get(v)
-            .ok_or_else(|| Fail::Format(FormatError::new(format!("process.step missing '{v}'"))))?
-            .str();
+        let sv =
+            step_obj.get(v).ok_or_else(|| Fail::Format(FormatError::new(format!("process.step missing '{v}'"))))?.str();
         next.insert(v.clone(), eval(&ctx, &env, sv)?);
     }
     let after = scalar(&eval(&ctx, &next, cons.str())?)?;
@@ -1782,7 +1945,9 @@ fn proc_inductive(c: &J) -> R<()> {
         let m = scalar(&eval(&ctx, &env, pair[0].str())?)?;
         let pre = pair[1].str();
         if !c.get("pre_zero").map(J::arr).unwrap_or(&[]).iter().any(|p| p.str() == pre) {
-            return Err(Fail::Format(FormatError::new(format!("pre_multipliers names {pre:?}, which is not a pre_zero entry"))));
+            return Err(Fail::Format(FormatError::new(format!(
+                "pre_multipliers names {pre:?}, which is not a pre_zero entry"
+            ))));
         }
         rhs = rhs.add(&m.mul(&scalar(&eval(&ctx, &env, pre)?)?)?)?;
     }
@@ -1810,7 +1975,16 @@ fn box_points(ranges: &J) -> R<(Vec<String>, Vec<Vec<i128>>)> {
         let Some(hi) = pair[1].int() else {
             return Err(Fail::Format(FormatError::new(format!("range hi for '{k}' must be an integer"))));
         };
-        pts = pts.into_iter().flat_map(|p| (lo..=hi).map(move |x| { let mut q = p.clone(); q.push(x); q })).collect();
+        pts = pts
+            .into_iter()
+            .flat_map(|p| {
+                (lo..=hi).map(move |x| {
+                    let mut q = p.clone();
+                    q.push(x);
+                    q
+                })
+            })
+            .collect();
     }
     Ok((names, pts))
 }
@@ -1821,20 +1995,29 @@ fn box_points(ranges: &J) -> R<(Vec<String>, Vec<Vec<i128>>)> {
 fn proc_exhaustive<F: Dom>(ctx: &F::Ctx, c: &J, ex: &J) -> R<()> {
     let cell = std::cell::RefCell::new(None);
     let p = gproc::<F>(ctx, c, &cell)?;
-    let inv = match c.get("invariant").ok_or_else(|| Fail::Format(FormatError::new("process: missing required 'invariant'")))? {
+    let inv = match c
+        .get("invariant")
+        .ok_or_else(|| Fail::Format(FormatError::new("process: missing required 'invariant'")))?
+    {
         // a list (v0.2 always uses one); this runner checks one predicate invariant
         J::Arr(xs) if xs.len() == 1 => &xs[0],
         J::Arr(_) => return Err(Fail::Unsupported("several invariants on a state-box exhaustive".into())),
         one => one,
     };
-    let body = inv.get("predicate").ok_or_else(|| Fail::Format(FormatError::new("invariant object needs predicate")))?;
+    let body =
+        inv.get("predicate").ok_or_else(|| Fail::Format(FormatError::new("invariant object needs predicate")))?;
     for (k, _) in body.obj() {
         if !["member", "zero", "nonzero"].contains(&k.as_str()) {
             return Err(Fail::Format(FormatError::new(format!("unknown predicate part {k:?}"))));
         }
     }
     let member: Option<Vec<Vec<F>>> = match body.get("member") {
-        Some(m) => Some(m.arr().iter().map(|pt| pt.arr().iter().map(|x| Ok(F::lit(ctx, x)?)).collect::<R<Vec<F>>>()).collect::<R<_>>()?),
+        Some(m) => Some(
+            m.arr()
+                .iter()
+                .map(|pt| pt.arr().iter().map(|x| Ok(F::lit(ctx, x)?)).collect::<R<Vec<F>>>())
+                .collect::<R<_>>()?,
+        ),
         None => None,
     };
     let (zero, nonzero) = (exprs(body.get("zero"))?, exprs(body.get("nonzero"))?);
@@ -1876,7 +2059,8 @@ fn proc_exhaustive<F: Dom>(ctx: &F::Ctx, c: &J, ex: &J) -> R<()> {
         sat += 1;
         let (t, e) = p.step(s.clone(), &vec![]);
         if !matches!(e, Emit::Out(_)) || !holds(&t)? {
-            let mut k = KernelError::new(ErrorCode::InvariantFails, format!("successor of {pt:?} leaves the invariant"));
+            let mut k =
+                KernelError::new(ErrorCode::InvariantFails, format!("successor of {pt:?} leaves the invariant"));
             k.counterexample = Some(pt.clone());
             return Err(k.into());
         }
@@ -1901,7 +2085,9 @@ fn proc_live<F: Dom>(ctx: &F::Ctx, c: &J, lv: &J) -> R<()> {
     let cell = std::cell::RefCell::new(None);
     let p = gproc::<F>(ctx, c, &cell)?;
     let within = match lv.get("within") {
-        None | Some(J::Null) => return Err(KernelError::new(ErrorCode::UnboundedLiveness, "live without within").into()),
+        None | Some(J::Null) => {
+            return Err(KernelError::new(ErrorCode::UnboundedLiveness, "live without within").into())
+        }
         Some(w) => match w.int() {
             Some(w) if w >= 1 => w as usize,
             _ => return Err(Fail::Format(FormatError::new("live.within must be an integer >= 1"))),
@@ -1987,7 +2173,12 @@ fn proc_live<F: Dom>(ctx: &F::Ctx, c: &J, lv: &J) -> R<()> {
             any = true;
             let (t, e) = p.step(sv, i);
             if !matches!(e, Emit::Out(_)) {
-                return Err(p.last_error.borrow_mut().take().unwrap_or_else(|| KernelError::new(ErrorCode::NonTotal, "halt")).into());
+                return Err(p
+                    .last_error
+                    .borrow_mut()
+                    .take()
+                    .unwrap_or_else(|| KernelError::new(ErrorCode::NonTotal, "halt"))
+                    .into());
             }
             let good = at(&t, s0)? || search(p, &t, s0, d - 1, all, alphabet, at)?;
             if all && !good {
@@ -2014,7 +2205,10 @@ fn proc_live<F: Dom>(ctx: &F::Ctx, c: &J, lv: &J) -> R<()> {
         n_starts += 1;
         let reached = search(&p, &s0, &s0, within, mode.unwrap_or(true), &alphabet, &at_target)?;
         if !reached {
-            let mut k = KernelError::new(ErrorCode::LivenessFails, format!("start {pt:?} does not reach the target within {within}"));
+            let mut k = KernelError::new(
+                ErrorCode::LivenessFails,
+                format!("start {pt:?} does not reach the target within {within}"),
+            );
             k.counterexample = Some(pt.clone());
             return Err(k.into());
         }
@@ -2064,7 +2258,8 @@ fn m_order(c: &J) -> R<()> {
             let mut perm = Vec::new();
             for x in r.arr() {
                 let xi = x.int().ok_or_else(|| Fail::Format(FormatError::new("perm2d entry must be an integer")))?;
-                let xu = usize::try_from(xi).map_err(|_| Fail::Format(FormatError::new("perm2d entry must be >= 0")))?;
+                let xu =
+                    usize::try_from(xi).map_err(|_| Fail::Format(FormatError::new("perm2d entry must be >= 0")))?;
                 perm.push(xu);
             }
             v.push(perm);
@@ -2105,7 +2300,11 @@ fn unsupported_fields(c: &J) -> Option<String> {
         }
     }
     // v0.2 est literals {est, n, bound} are supported; rel literals are not
-    if m == "compute" && c.get("inputs").is_some_and(|i| i.obj().iter().any(|(_, v)| matches!(v, J::Obj(_)) && !(spec_v02_shapes() && v.get("est").is_some()))) {
+    if m == "compute"
+        && c.get("inputs").is_some_and(|i| {
+            i.obj().iter().any(|(_, v)| matches!(v, J::Obj(_)) && !(spec_v02_shapes() && v.get("est").is_some()))
+        })
+    {
         return Some("structured inputs (rel / est literals)".into());
     }
     if m == "order" && c.get("expect").is_some() {
@@ -2152,7 +2351,11 @@ fn check_v02(c: &J) -> R<bool> {
         "conv_pair" => m_conv_pair_v02(c).map(|()| true),
         "process" => match c.get("step").and_then(|st| st.get("map")) {
             Some(map) => {
-                let kv = c.obj().iter().map(|(k, v)| (k.clone(), if k == "step" { map.clone() } else { v.clone() })).collect();
+                let kv = c
+                    .obj()
+                    .iter()
+                    .map(|(k, v)| (k.clone(), if k == "step" { map.clone() } else { v.clone() }))
+                    .collect();
                 check_lowered(&J::Obj(kv))
             }
             None if c.get("step").is_some_and(|st| st.get("rule").is_some() || matches!(st, J::Str(_))) => {
@@ -2223,9 +2426,14 @@ fn m_order_v02(c: &J) -> R<()> {
         common::Sealed::Strict(s) => (s.relation().clone(), s.to_reflexive()),
     };
     if sf.is_some() {
-        let common::Sealed::Order(p) = &o else { return Err(Fail::Mismatch("strict_form is for reflexive orders".into())) };
+        let common::Sealed::Order(p) = &o else {
+            return Err(Fail::Mismatch("strict_form is for reflexive orders".into()));
+        };
         let common::Sealed::Strict(st) = slot(sf_lit, sf_k, true, "order.strict_form")? else {
-            return Err(Fail::Kernel(KernelError::new(ErrorCode::KindMismatch, "order.strict_form: takes a StrictOrder")));
+            return Err(Fail::Kernel(KernelError::new(
+                ErrorCode::KindMismatch,
+                "order.strict_form: takes a StrictOrder",
+            )));
         };
         crate::conv_pair(p, &st)?;
     }
@@ -2238,7 +2446,10 @@ fn m_order_v02(c: &J) -> R<()> {
             "R" => {
                 let want = bits(v)?;
                 if want != rel {
-                    return Err(Fail::Mismatch(format!("order relation differs from expect.R ({})", if strict { "strict" } else { "reflexive" })));
+                    return Err(Fail::Mismatch(format!(
+                        "order relation differs from expect.R ({})",
+                        if strict { "strict" } else { "reflexive" }
+                    )));
                 }
             }
             "tests" => {
@@ -2265,10 +2476,12 @@ fn m_conv_pair_v02(c: &J) -> R<()> {
     let k = c.get("construct");
     // kinds of both slots first (innermost first within each), then build
     for (x, strict) in [("P", false), ("S", true)] {
-        common::precheck_slot(c.get(x), k.and_then(|k| k.get(x)), strict, &format!("conv_pair.{x}")).map_err(|e| match e {
-            common::SlotErr::Kernel(k) => Fail::Kernel(k),
-            common::SlotErr::Unsupported(u) => Fail::Unsupported(u),
-            common::SlotErr::Format(f) => Fail::Format(FormatError::new(f)),
+        common::precheck_slot(c.get(x), k.and_then(|k| k.get(x)), strict, &format!("conv_pair.{x}")).map_err(|e| {
+            match e {
+                common::SlotErr::Kernel(k) => Fail::Kernel(k),
+                common::SlotErr::Unsupported(u) => Fail::Unsupported(u),
+                common::SlotErr::Format(f) => Fail::Format(FormatError::new(f)),
+            }
         })?;
     }
     let p = slot(c.get("P"), k.and_then(|k| k.get("P")), false, "conv_pair.P")?;
@@ -2322,8 +2535,12 @@ fn check_lowered(c: &J) -> R<bool> {
             }
         }
         "reject" => {
-            let want = c.get("expect_error").ok_or_else(|| Fail::Format(FormatError::new("reject: missing required 'expect_error'")))?.str();
-            let inner = c.get("inner").ok_or_else(|| Fail::Format(FormatError::new("reject: missing required 'inner'")))?;
+            let want = c
+                .get("expect_error")
+                .ok_or_else(|| Fail::Format(FormatError::new("reject: missing required 'expect_error'")))?
+                .str();
+            let inner =
+                c.get("inner").ok_or_else(|| Fail::Format(FormatError::new("reject: missing required 'inner'")))?;
             match check(inner) {
                 Err(Fail::Kernel(e)) => {
                     if e.code.name() != want {
@@ -2345,7 +2562,9 @@ fn check_lowered(c: &J) -> R<bool> {
                         let mut want = Vec::with_capacity(kv.len());
                         for (k, v) in kv {
                             let vi = v.int().ok_or_else(|| {
-                                Fail::Format(FormatError::new(format!("expect_counterexample['{k}'] must be an integer")))
+                                Fail::Format(FormatError::new(format!(
+                                    "expect_counterexample['{k}'] must be an integer"
+                                )))
                             })?;
                             want.push(vi);
                         }
@@ -2356,7 +2575,9 @@ fn check_lowered(c: &J) -> R<bool> {
                     Ok(true)
                 }
                 Err(Fail::Unsupported(u)) => Err(Fail::Unsupported(u)),
-                Err(Fail::Format(f)) => mismatch(format!("inner entry refused as malformed ({f}) instead of raising {want}")),
+                Err(Fail::Format(f)) => {
+                    mismatch(format!("inner entry refused as malformed ({f}) instead of raising {want}"))
+                }
                 Err(Fail::Mismatch(m)) => mismatch(format!("inner check mismatched instead of raising {want}: {m}")),
                 Ok(_) => mismatch(format!("inner check succeeded but {want} was required")),
             }
@@ -2402,7 +2623,9 @@ pub fn judge_format_test(e: &J) -> R<bool> {
         None => {
             common::source_objects(if spec_v02_shapes() { e.get("source") } else { None })
                 .map_err(|m| Fail::Format(FormatError::new(m)))?;
-            let c = e.get("check").ok_or_else(|| Fail::Format(FormatError::new("format_test: missing required 'check'")))?;
+            let c = e
+                .get("check")
+                .ok_or_else(|| Fail::Format(FormatError::new("format_test: missing required 'check'")))?;
             check(c)
         }
     }

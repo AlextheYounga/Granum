@@ -19,9 +19,7 @@ pub fn strip<F: ExactField>(mut p: Vec<F>) -> Vec<F> {
 pub fn padd<F: ExactField>(ctx: &F::Ctx, p: &[F], q: &[F]) -> KResult<Vec<F>> {
     let z = F::from_int(ctx, 0)?;
     let n = p.len().max(q.len());
-    let out = (0..n)
-        .map(|i| p.get(i).unwrap_or(&z).add(q.get(i).unwrap_or(&z)))
-        .collect::<KResult<Vec<F>>>()?;
+    let out = (0..n).map(|i| p.get(i).unwrap_or(&z).add(q.get(i).unwrap_or(&z))).collect::<KResult<Vec<F>>>()?;
     Ok(strip(out))
 }
 
@@ -87,7 +85,8 @@ pub fn binom(n: u64, k: u64) -> KResult<u128> {
 pub fn psubd<F: ExactField>(ctx: &F::Ctx, p: &[F], k: usize) -> KResult<Vec<F>> {
     let mut out = Vec::new();
     for (n, a) in p.iter().enumerate().skip(k) {
-        let b = binom(u64::try_from(n).map_err(|_| overflow("psubd"))?, u64::try_from(k).map_err(|_| overflow("psubd"))?)?;
+        let b =
+            binom(u64::try_from(n).map_err(|_| overflow("psubd"))?, u64::try_from(k).map_err(|_| overflow("psubd"))?)?;
         let b = F::from_int(ctx, i128::try_from(b).map_err(|_| overflow("psubd"))?)?;
         out.push(b.mul(a)?);
     }
@@ -151,7 +150,6 @@ pub fn sinv<F: ExactField>(ctx: &F::Ctx, p: &[F], n: usize) -> KResult<Vec<F>> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::library::rat::Rat;

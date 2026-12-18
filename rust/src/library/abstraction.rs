@@ -81,16 +81,12 @@ impl FiniteMachine {
     }
     /// Transition `δ(s, i)`.
     pub fn step(&self, s: usize, i: usize) -> KResult<usize> {
-        self.delta
-            .get(s)
-            .and_then(|r| r.get(i))
-            .copied()
-            .ok_or_else(|| {
-                crate::kernel::error::KernelError::new(
-                    ErrorCode::WidthMismatch,
-                    format!("FiniteMachine step({s}, {i}) out of bounds ({}, {})", self.num_states, self.num_inputs),
-                )
-            })
+        self.delta.get(s).and_then(|r| r.get(i)).copied().ok_or_else(|| {
+            crate::kernel::error::KernelError::new(
+                ErrorCode::WidthMismatch,
+                format!("FiniteMachine step({s}, {i}) out of bounds ({}, {})", self.num_states, self.num_inputs),
+            )
+        })
     }
 }
 
@@ -249,11 +245,23 @@ impl NondetQuotient {
                 count = count.saturating_add(1);
                 lo = Some(match lo {
                     None => v,
-                    Some(cur) => if v < cur { v } else { cur },
+                    Some(cur) => {
+                        if v < cur {
+                            v
+                        } else {
+                            cur
+                        }
+                    }
                 });
                 hi = Some(match hi {
                     None => v,
-                    Some(cur) => if v > cur { v } else { cur },
+                    Some(cur) => {
+                        if v > cur {
+                            v
+                        } else {
+                            cur
+                        }
+                    }
                 });
             }
         }
@@ -265,7 +273,12 @@ impl NondetQuotient {
         let mid = lo_v.add(hi_v)?.div(&two)?;
         Est::new(
             mid,
-            u64::try_from(count).map_err(|_| crate::kernel::error::KernelError::new(crate::kernel::error::ErrorCode::Overflow, "nondet quotient observation count exceeds u64"))?,
+            u64::try_from(count).map_err(|_| {
+                crate::kernel::error::KernelError::new(
+                    crate::kernel::error::ErrorCode::Overflow,
+                    "nondet quotient observation count exceeds u64",
+                )
+            })?,
             Bound::Interval { lo: lo_v, hi: hi_v },
             "nondet-quotient-worst-case",
         )
@@ -296,10 +309,7 @@ impl CoarsenCert {
     pub fn verify(order: &Order, pi: &Projection, mode: CoarsenMode) -> KResult<CoarsenCert> {
         let n = order.n();
         if pi.domain() != n {
-            return cert_err(
-                CertDetail::CoarsenOrder,
-                format!("projection domain {} != order size {n}", pi.domain()),
-            );
+            return cert_err(CertDetail::CoarsenOrder, format!("projection domain {} != order size {n}", pi.domain()));
         }
         let k = pi.codomain();
         let mut adj = vec![vec![false; k]; k];
@@ -427,10 +437,7 @@ impl CoarsenCert {
 /// Count micro-events per macro-cell (`|π⁻¹(c)|`) for a causal order projection -> `MSet[k, w]`.
 pub fn order_volume_count(order: &Order, pi: &Projection, mult_width: u32) -> KResult<MSet> {
     if pi.domain() != order.n() {
-        return err(
-            ErrorCode::WidthMismatch,
-            format!("projection domain {} != order size {}", pi.domain(), order.n()),
-        );
+        return err(ErrorCode::WidthMismatch, format!("projection domain {} != order size {}", pi.domain(), order.n()));
     }
     let rec = pi.classify_recoverable(mult_width)?;
     Ok(rec.counts().clone())

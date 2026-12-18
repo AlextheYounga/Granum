@@ -16,7 +16,32 @@ Layout:
 ```sh
 cargo test --release
 cargo clippy --all-targets
+cargo fmt --all -- --check
 ```
+
+### Linting
+
+- `clippy.toml`: float types are disallowed by name, size thresholds are
+  60 lines / cognitive complexity 15 / 4 arguments, and
+  `allow-unwrap-in-tests` / `allow-expect-in-tests` / `allow-panic-in-tests`
+  are set — so `#[cfg(test)]` modules and integration tests need no per-file
+  `#[allow(clippy::unwrap_used)]` etc. A few test modules still allow
+  `indexing_slicing` / `arithmetic_side_effects` / cast lints, which the
+  test exemptions do not cover.
+- `Cargo.toml` `[lints.clippy]` denies the safety lints (panics, unwraps,
+  unchecked arithmetic/indexing/casts, floats) package-wide; the size lints
+  above are `warn`. Known `warn` hotspots, left as architectural follow-up
+  rather than split here: long checker dispatchers and parsers in
+  `src/checker/{algebra,common}.rs`, `bigint.rs:146`, `mpoly.rs:384`, the
+  `format_rules` tests, three `too_many_arguments` sites in `checker/`, and
+  two `large_enum_variant` sites (`checker/causal.rs` `CV`; the public
+  `library::growth::Dynamics` would need a breaking `Box` API change).
+- The `checker/` submodules (`common`, `algebra`, `causal`) still carry
+  module-wide `#[allow(...)]` for the denied lints: they originated as
+  conformance harnesses and are now also the `granum_check` path, so
+  tightening them means checked accessors throughout the JSON
+  parser/runner — tracked follow-up, not done by the lint integration.
+- `rustfmt.toml` sets `max_width = 120`; run `cargo fmt` after edits.
 
 Environment variables: `GRANUM_SPEC=0.1` switches to v0.1 rules; `GRANUM_SPEC=0.2` adds the v0.2-only format rules (see `docs/NOT_ENFORCED.md`). `WILDBERGER_SUITE` and `CAUSAL_SUITE` override the suite paths.
 

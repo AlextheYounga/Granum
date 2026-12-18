@@ -35,8 +35,8 @@ use crate::library::growth::{self, Dynamics, Grow, GrowInput, GrowInvariants, Gr
 use crate::library::mpoly::{self, Poly, RatFn};
 use crate::library::{orders, poly as upoly, rat};
 use crate::{
-    conv_pair, run, AnyOrder, Bound, Emit, ErrorCode, Est, ExactField, KernelError, NonZero, Order, Order2D,
-    Perm, Process, Rat, Rel, StrictOrder,
+    conv_pair, run, AnyOrder, Bound, Emit, ErrorCode, Est, ExactField, KernelError, NonZero, Order, Order2D, Perm,
+    Process, Rat, Rel, StrictOrder,
 };
 
 // ----------------------------------------------------------------------------- values
@@ -63,7 +63,12 @@ enum CV {
 }
 
 fn undetermined<T>() -> R<T> {
-    Err(Fail::K(crate::Tri::Undetermined.holds().err().unwrap_or_else(|| KernelError::new(ErrorCode::EstimateAsExact(None), "undetermined"))))
+    Err(Fail::K(
+        crate::Tri::Undetermined
+            .holds()
+            .err()
+            .unwrap_or_else(|| KernelError::new(ErrorCode::EstimateAsExact(None), "undetermined")),
+    ))
 }
 
 #[derive(Debug)]
@@ -83,8 +88,9 @@ fn state_show(s: &GrowState) -> String {
 }
 
 fn state_matches(s: &GrowState, j: &J) -> bool {
-    let c: Option<Vec<Vec<usize>>> =
-        j.get("C").map(|c| c.arr().iter().map(|p| p.arr().iter().filter_map(|x| x.int().map(|v| v as usize)).collect()).collect());
+    let c: Option<Vec<Vec<usize>>> = j.get("C").map(|c| {
+        c.arr().iter().map(|p| p.arr().iter().filter_map(|x| x.int().map(|v| v as usize)).collect()).collect()
+    });
     let mine: Vec<Vec<usize>> = s.pasts.iter().map(|p| growth::mask_list(*p)).collect();
     c.as_ref() == Some(&mine)
         && j.get("ea").and_then(J::int) == Some(s.ea as i128)
@@ -200,8 +206,16 @@ fn pair_list(xs: &[(usize, usize)]) -> CV {
 fn need_order(v: &CV) -> R<&Order> {
     match v {
         CV::Ord(o) => Ok(o),
-        CV::Strict(s) => Err(AnyOrder::Strict(s.clone()).require_order().err().map(Fail::K).unwrap_or(Fail::M("strict accepted".into()))),
-        CV::Rel(r) => Err(AnyOrder::Uncertified(r.clone()).require_order().err().map(Fail::K).unwrap_or(Fail::M("rel accepted".into()))),
+        CV::Strict(s) => Err(AnyOrder::Strict(s.clone())
+            .require_order()
+            .err()
+            .map(Fail::K)
+            .unwrap_or(Fail::M("strict accepted".into()))),
+        CV::Rel(r) => Err(AnyOrder::Uncertified(r.clone())
+            .require_order()
+            .err()
+            .map(Fail::K)
+            .unwrap_or(Fail::M("rel accepted".into()))),
         o => kerr(ErrorCode::UncertifiedOrder, format!("{} is not an Order", show(o))),
     }
 }
@@ -286,7 +300,11 @@ fn gamma_ratio(a: i128, b: i128) -> R<Rat> {
         p = p.mul(Rat::ratio(x, 2)?)?; // Γ(x/2 + 1) = (x/2) Γ(x/2)
         x += 2;
     }
-    if inv { div_rat(Rat::ONE, p) } else { Ok(p) }
+    if inv {
+        div_rat(Rat::ONE, p)
+    } else {
+        Ok(p)
+    }
 }
 
 /// Myrheim–Meyer f(d) = d! / (2 ∏_{k=0}^{d−1} (d/2 + k)).
@@ -406,7 +424,11 @@ impl Ctx {
                     if !b.is_integer() {
                         return m("non-integer exponent");
                     }
-                    rpow(*a, b.num_i128().ok_or_else(|| Fail::K(KernelError::new(ErrorCode::Overflow, "exponent > i128")))?)?
+                    rpow(
+                        *a,
+                        b.num_i128()
+                            .ok_or_else(|| Fail::K(KernelError::new(ErrorCode::Overflow, "exponent > i128")))?,
+                    )?
                 }
                 _ => return m(format!("op {op}")),
             })?)),
@@ -417,8 +439,14 @@ impl Ctx {
                     '-' => a.sub(&b)?,
                     '*' => a.mul(&b)?,
                     '/' => {
-                        let nz = NonZero::new(b.clone()).ok_or_else(|| Fail::K(KernelError::new(ErrorCode::DivisionByZero, "÷ 0")))?;
-                        crate::library::mpoly::nz_derive(b.num(), crate::library::mpoly::NzDomain::Q, &self.sym_nonzero, &[])?;
+                        let nz = NonZero::new(b.clone())
+                            .ok_or_else(|| Fail::K(KernelError::new(ErrorCode::DivisionByZero, "÷ 0")))?;
+                        crate::library::mpoly::nz_derive(
+                            b.num(),
+                            crate::library::mpoly::NzDomain::Q,
+                            &self.sym_nonzero,
+                            &[],
+                        )?;
                         a.div(&nz)?
                     }
                     '^' => {
@@ -430,8 +458,14 @@ impl Ctx {
                         let mut base = if n >= 0 {
                             a
                         } else {
-                            let nz = NonZero::new(a.clone()).ok_or_else(|| Fail::K(KernelError::new(ErrorCode::DivisionByZero, "0^-k")))?;
-                            crate::library::mpoly::nz_derive(a.num(), crate::library::mpoly::NzDomain::Q, &self.sym_nonzero, &[])?;
+                            let nz = NonZero::new(a.clone())
+                                .ok_or_else(|| Fail::K(KernelError::new(ErrorCode::DivisionByZero, "0^-k")))?;
+                            crate::library::mpoly::nz_derive(
+                                a.num(),
+                                crate::library::mpoly::NzDomain::Q,
+                                &self.sym_nonzero,
+                                &[],
+                            )?;
                             RatFn::from_int(&(), 1)?.div(&nz)?
                         };
                         let mut r = RatFn::from_int(&(), 1)?;
@@ -475,23 +509,35 @@ impl Ctx {
                 CV::Rel(r)
             }
             "rel_rows" => {
-                let rows: Vec<Vec<bool>> = list_of(arg(0)?)?.iter().map(|r| Ok(ints(r)?.iter().map(|&b| b != 0).collect())).collect::<R<_>>()?;
+                let rows: Vec<Vec<bool>> = list_of(arg(0)?)?
+                    .iter()
+                    .map(|r| Ok(ints(r)?.iter().map(|&b| b != 0).collect()))
+                    .collect::<R<_>>()?;
                 CV::Rel(Rel::from_matrix(&rows)?)
             }
             "closure" => CV::Rel(rel_of(arg(0)?)?.closure()),
             "order" => match arg(0)? {
                 CV::Ord(o) => CV::Ord(o.clone()),
-                CV::Strict(_) => return kerr(ErrorCode::UncertifiedOrder, "order() of a StrictOrder: use to_reflexive"),
+                CV::Strict(_) => {
+                    return kerr(ErrorCode::UncertifiedOrder, "order() of a StrictOrder: use to_reflexive")
+                }
                 r => CV::Ord(Order::order(rel_of(r)?)?),
             },
             "strict_order" => CV::Strict(StrictOrder::strict_order(rel_of(arg(0)?)?)?),
             "to_strict" => CV::Strict(ord(0)?.to_strict()),
             "to_reflexive" => match arg(0)? {
                 CV::Strict(s) => CV::Ord(s.to_reflexive()),
-                o => return kerr(ErrorCode::UncertifiedOrder, format!("to_reflexive expects a StrictOrder, got {}", show(o))),
+                o => {
+                    return kerr(
+                        ErrorCode::UncertifiedOrder,
+                        format!("to_reflexive expects a StrictOrder, got {}", show(o)),
+                    )
+                }
             },
             "conv_pair" => {
-                let CV::Strict(s) = arg(1)? else { return kerr(ErrorCode::UncertifiedOrder, "conv_pair needs a StrictOrder") };
+                let CV::Strict(s) = arg(1)? else {
+                    return kerr(ErrorCode::UncertifiedOrder, "conv_pair needs a StrictOrder");
+                };
                 conv_pair(ord(0)?, s)?;
                 CV::B(true)
             }
@@ -529,8 +575,10 @@ impl Ctx {
                 CV::Strict(s) => {
                     let r = s.relation();
                     let n = r.n();
-                    let ps: Vec<(usize, usize)> =
-                        (0..n).flat_map(|x| (0..n).map(move |y| (x, y))).filter(|&(x, y)| r.get(x, y).unwrap_or(false)).collect();
+                    let ps: Vec<(usize, usize)> = (0..n)
+                        .flat_map(|x| (0..n).map(move |y| (x, y)))
+                        .filter(|&(x, y)| r.get(x, y).unwrap_or(false))
+                        .collect();
                     pair_list(&ps)
                 }
                 _ => pair_list(&orders::pairs(ord(0)?)),
@@ -696,7 +744,9 @@ impl Ctx {
                     // v0.2 (A4.3): the half-width comes from the registry entry only;
                     // estimator(name, r) with any other arity is refused by the format check.
                     if a.len() != 2 {
-                        return ferr("estimator takes (name, r) (v0.2 A4.3: a bound written in a claim is not a certificate)");
+                        return ferr(
+                            "estimator takes (name, r) (v0.2 A4.3: a bound written in a claim is not a certificate)",
+                        );
                     }
                     match crate::library::estreg::lookup(name) {
                         Some(entry) => CV::Bound(entry.bound(&[r])?),
@@ -712,7 +762,8 @@ impl Ctx {
             "bound_interval" => CV::Bound(Bound::Interval { lo: rat_of(arg(0)?)?, hi: rat_of(arg(1)?)? }),
             "est" => {
                 let v = rat_of(arg(0)?)?;
-                let n = u64::try_from(int_of(arg(1)?)?).map_err(|_| Fail::K(KernelError::new(ErrorCode::NotInGrain, "n")))?;
+                let n = u64::try_from(int_of(arg(1)?)?)
+                    .map_err(|_| Fail::K(KernelError::new(ErrorCode::NotInGrain, "n")))?;
                 let (bound, rule) = match a.len() {
                     3 => (None, self.tag_of(arg(2)?)?),
                     4 => match arg(2)? {
@@ -747,7 +798,9 @@ impl Ctx {
                 let span = |v: &CV| -> R<Span> {
                     match v {
                         CV::Est(e) => Ok(Span::of_est(e)?),
-                        CV::EstB(_) => kerr(ErrorCode::EstimateAsExact(None), format!("{f}: an Est[Bool] is not comparable")),
+                        CV::EstB(_) => {
+                            kerr(ErrorCode::EstimateAsExact(None), format!("{f}: an Est[Bool] is not comparable"))
+                        }
                         CV::Undet => undetermined(),
                         x => Ok(Span::exact(rat_of(x)?)),
                     }
@@ -765,10 +818,16 @@ impl Ctx {
                     crate::Tri::Undetermined => CV::Undet,
                 }
             }
-            "est_le" if spec_v02_shapes() => return ferr("est_le is retired in v0.2 (no alias; the migrator rewrites it to le)"),
+            "est_le" if spec_v02_shapes() => {
+                return ferr("est_le is retired in v0.2 (no alias; the migrator rewrites it to le)")
+            }
             // spec-owner ruling: the v0.2 vocabulary is exactly le, lt, eq. `ge`/`gt` are
             // normally refused before evaluation by `closed_objects`; this is the backstop.
-            "ge" | "gt" if spec_v02_shapes() => return ferr(format!("{f} is not a v0.2 built-in (comparisons are le, lt, eq; the migrator swaps the arguments)")),
+            "ge" | "gt" if spec_v02_shapes() => {
+                return ferr(format!(
+                    "{f} is not a v0.2 built-in (comparisons are le, lt, eq; the migrator swaps the arguments)"
+                ))
+            }
             other => return m(format!("unknown function {other}")),
         })
     }
@@ -797,7 +856,9 @@ fn jshow(j: &J) -> String {
         J::Num(s) => s.clone(),
         J::Str(s) => format!("{s:?}"),
         J::Arr(a) => format!("[{}]", a.iter().map(jshow).collect::<Vec<_>>().join(", ")),
-        J::Obj(o) => format!("{{{}}}", o.iter().map(|(k, v)| format!("{k}: {}", jshow(v))).collect::<Vec<_>>().join(", ")),
+        J::Obj(o) => {
+            format!("{{{}}}", o.iter().map(|(k, v)| format!("{k}: {}", jshow(v))).collect::<Vec<_>>().join(", "))
+        }
     }
 }
 
@@ -828,7 +889,9 @@ fn check_est_v02(v: &CV, j: &J) -> Result<(), String> {
     let CV::Est(e) = v else { return Err(format!("got {} (not an Est)", show(v))) };
     let inner = j.get("est").ok_or("record needs est")?;
     let bound_ok = match (e.bound(), inner.get("bound")) {
-        (Bound::Interval { lo, hi }, Some(J::Arr(iv))) => iv.len() == 2 && jrat(&iv[0]) == Some(*lo) && jrat(&iv[1]) == Some(*hi),
+        (Bound::Interval { lo, hi }, Some(J::Arr(iv))) => {
+            iv.len() == 2 && jrat(&iv[0]) == Some(*lo) && jrat(&iv[1]) == Some(*hi)
+        }
         (Bound::Estimator(eb), Some(b @ J::Obj(_))) => {
             // the record names a registry entry and its params; the crate's value is the
             // entry's value for those params (bernoulli: the variance r(1−r), not a bound)
@@ -836,7 +899,8 @@ fn check_est_v02(v: &CV, j: &J) -> Result<(), String> {
             let value = *eb.value();
             b.get("estimator").map(J::str) == Some(name)
                 && crate::library::estreg::lookup(name).is_some_and(|entry| {
-                    let ps: Option<Vec<Rat>> = entry.params().iter().map(|p| b.get("params").and_then(|q| q.get(p)).and_then(jrat)).collect();
+                    let ps: Option<Vec<Rat>> =
+                        entry.params().iter().map(|p| b.get("params").and_then(|q| q.get(p)).and_then(jrat)).collect();
                     ps.and_then(|ps| entry.bound(&ps).ok())
                         .is_some_and(|b2| matches!(b2, Bound::Estimator(eb2) if *eb2.value() == value))
                 })
@@ -847,7 +911,11 @@ fn check_est_v02(v: &CV, j: &J) -> Result<(), String> {
         && inner.get("n").and_then(J::int) == Some(e.n().value() as i128)
         && j.get("estimator").map(J::str) == Some(e.rule())
         && bound_ok;
-    if ok { Ok(()) } else { Err(format!("got {}", show(v))) }
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("got {}", show(v)))
+    }
 }
 
 fn check_est(v: &CV, j: &J) -> Result<(), String> {
@@ -871,7 +939,11 @@ fn check_est(v: &CV, j: &J) -> Result<(), String> {
         }
         _ => false,
     };
-    if ok { Ok(()) } else { Err(format!("got {}", show(v))) }
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("got {}", show(v)))
+    }
 }
 
 // ----------------------------------------------------------------------------- methods
@@ -949,8 +1021,9 @@ fn m_compute(c: &J) -> R<()> {
             if w_i > 1024 {
                 return Err(Fail::U(format!("domain width {w_i} > 1024 exceeds BigInt ceiling")));
             }
-            let w32 = u32::try_from(w_i)
-                .map_err(|_| Fail::K(KernelError::new(ErrorCode::WidthMismatch, format!("width {w_i} out of range"))))?;
+            let w32 = u32::try_from(w_i).map_err(|_| {
+                Fail::K(KernelError::new(ErrorCode::WidthMismatch, format!("width {w_i} out of range")))
+            })?;
             q_lim = Some(crate::BigInt::signed_limit(w32)?);
         }
     }
@@ -999,7 +1072,9 @@ fn m_order_v02(c: &J) -> R<()> {
     let v = match o {
         common::Sealed::Order(p) => {
             if sf.is_some() {
-                let common::Sealed::Strict(s) = common::fill_slot(sf_lit, sf_k, true, "order.strict_form").map_err(slot_fail)? else {
+                let common::Sealed::Strict(s) =
+                    common::fill_slot(sf_lit, sf_k, true, "order.strict_form").map_err(slot_fail)?
+                else {
                     return kerr(ErrorCode::KindMismatch, "order.strict_form: takes a StrictOrder");
                 };
                 conv_pair(&p, &s)?;
@@ -1033,7 +1108,8 @@ fn m_order(c: &J) -> R<()> {
             let mut perm = Vec::new();
             for x in r.arr() {
                 let xi = x.int().ok_or_else(|| Fail::F(crate::FormatError::new("perm2d entry must be an integer")))?;
-                let xu = usize::try_from(xi).map_err(|_| Fail::F(crate::FormatError::new("perm2d entry must be >= 0")))?;
+                let xu =
+                    usize::try_from(xi).map_err(|_| Fail::F(crate::FormatError::new("perm2d entry must be >= 0")))?;
                 perm.push(xu);
             }
             ps.push(perm);
@@ -1100,7 +1176,10 @@ fn m_identity(c: &J) -> R<()> {
             Ok(v) => {
                 let rf = sym_of(&v)?;
                 if rf.num().is_zero_poly() {
-                    return Err(Fail::K(KernelError::new(ErrorCode::DivisionByZero, format!("nonzero hypothesis {} is identically zero", h.str()))));
+                    return Err(Fail::K(KernelError::new(
+                        ErrorCode::DivisionByZero,
+                        format!("nonzero hypothesis {} is identically zero", h.str()),
+                    )));
                 }
                 cx.sym_nonzero.push(rf.num().clone());
             }
@@ -1112,7 +1191,10 @@ fn m_identity(c: &J) -> R<()> {
     for hs in deferred_nz {
         let rf = sym_of(&cx.eval_str(hs)?)?;
         if rf.num().is_zero_poly() {
-            return Err(Fail::K(KernelError::new(ErrorCode::DivisionByZero, format!("nonzero hypothesis {hs} is identically zero"))));
+            return Err(Fail::K(KernelError::new(
+                ErrorCode::DivisionByZero,
+                format!("nonzero hypothesis {hs} is identically zero"),
+            )));
         }
         cx.sym_nonzero.push(rf.num().clone());
     }
@@ -1240,7 +1322,10 @@ fn m_process(c: &J) -> R<()> {
         J::Str(s) => s.as_str(),
         J::Obj(_) => {
             if step.get("loop").is_some() && matches!(step.get("bound"), None | Some(J::Null)) {
-                return kerr(ErrorCode::NonTotal, format!("step loop {:?} has no declared bound", step.get("loop").map(J::str)));
+                return kerr(
+                    ErrorCode::NonTotal,
+                    format!("step loop {:?} has no declared bound", step.get("loop").map(J::str)),
+                );
             }
             step.get("rule").map(J::str).unwrap_or("")
         }
@@ -1270,9 +1355,15 @@ fn m_process(c: &J) -> R<()> {
             J::Obj(_) => {
                 // An invariant object is `{predicate, name?, over?, expect_counterexample?}` (§4.1).
                 let keys: Vec<&str> = i.obj().iter().map(|(k, _)| k.as_str()).collect();
-                let bad: Vec<&str> = keys.iter().copied().filter(|k| !["predicate", "name", "over", "expect_counterexample"].contains(k)).collect();
+                let bad: Vec<&str> = keys
+                    .iter()
+                    .copied()
+                    .filter(|k| !["predicate", "name", "over", "expect_counterexample"].contains(k))
+                    .collect();
                 if !bad.is_empty() || i.get("predicate").is_none() {
-                    return ferr(format!("invariant keys {bad:?} not allowed (use a plain expression string or predicate.zero)"));
+                    return ferr(format!(
+                        "invariant keys {bad:?} not allowed (use a plain expression string or predicate.zero)"
+                    ));
                 }
                 let body = i.get("predicate").unwrap();
                 let over_step = match i.get("over").map(J::str) {
@@ -1296,10 +1387,17 @@ fn m_process(c: &J) -> R<()> {
                         return ferr(format!("unsupported predicate part {k:?}"));
                     }
                 }
-                if !over_step && [body.get("zero"), body.get("nonzero")].iter().flatten().any(|e| jshow(e).contains("R_prev")) {
+                if !over_step
+                    && [body.get("zero"), body.get("nonzero")].iter().flatten().any(|e| jshow(e).contains("R_prev"))
+                {
                     return ferr("R_prev used without over = 'step'");
                 }
-                preds.push(Pred { over_step, holds: strs(body.get("holds")), zero: strs(body.get("zero")), nonzero: strs(body.get("nonzero")) });
+                preds.push(Pred {
+                    over_step,
+                    holds: strs(body.get("holds")),
+                    zero: strs(body.get("zero")),
+                    nonzero: strs(body.get("nonzero")),
+                });
             }
             _ => return m("bad invariant"),
         }
@@ -1312,8 +1410,10 @@ fn m_process(c: &J) -> R<()> {
             };
             let mut out = Vec::with_capacity(arr.len());
             for x in arr {
-                let xi = x.int().ok_or_else(|| Fail::F(crate::FormatError::new("growth input entry must be an integer")))?;
-                let xu = usize::try_from(xi).map_err(|_| Fail::F(crate::FormatError::new("growth input entry must be >= 0")))?;
+                let xi =
+                    x.int().ok_or_else(|| Fail::F(crate::FormatError::new("growth input entry must be an integer")))?;
+                let xu = usize::try_from(xi)
+                    .map_err(|_| Fail::F(crate::FormatError::new("growth input entry must be >= 0")))?;
                 out.push(xu);
             }
             Ok(out)
@@ -1331,7 +1431,13 @@ fn m_process(c: &J) -> R<()> {
     let dyn_ = dynamics(c)?;
 
     if let Some(r) = c.get("run") {
-        let inputs: Vec<GrowInput> = r.get("inputs").ok_or_else(|| Fail::F(crate::FormatError::new("run missing required 'inputs'")))?.arr().iter().map(mk_input).collect::<R<_>>()?;
+        let inputs: Vec<GrowInput> = r
+            .get("inputs")
+            .ok_or_else(|| Fail::F(crate::FormatError::new("run missing required 'inputs'")))?
+            .arr()
+            .iter()
+            .map(mk_input)
+            .collect::<R<_>>()?;
         let t = run(&p, &inputs)?;
         if let Some(ex) = r.get("expect") {
             let s = &t.state;
@@ -1392,7 +1498,8 @@ fn m_process(c: &J) -> R<()> {
             None => None,
         };
         if let Some(e_i) = ex_k {
-            let e = usize::try_from(e_i).map_err(|_| Fail::F(crate::FormatError::new(format!("states_k_max {e_i} must be >= 0"))))?;
+            let e = usize::try_from(e_i)
+                .map_err(|_| Fail::F(crate::FormatError::new(format!("states_k_max {e_i} must be >= 0"))))?;
             if e > 8 {
                 return kerr(ErrorCode::Overflow, format!("exhaustive states_k_max {e} exceeds cap 8"));
             }
@@ -1407,10 +1514,15 @@ fn m_process(c: &J) -> R<()> {
                 for s in &level {
                     states += 1;
                     let inputs: Vec<GrowInput> = match step_name {
-                        "grow_stem" => growth::try_stems(s)?.into_iter().map(|m| GrowInput::Stem(growth::mask_list(m))).collect(),
+                        "grow_stem" => {
+                            growth::try_stems(s)?.into_iter().map(|m| GrowInput::Stem(growth::mask_list(m))).collect()
+                        }
                         "grow_select" => {
                             if s.k() > growth::STEMS_CAP {
-                                return kerr(ErrorCode::Overflow, format!("grow_select k = {} exceeds cap {}", s.k(), growth::STEMS_CAP));
+                                return kerr(
+                                    ErrorCode::Overflow,
+                                    format!("grow_select k = {} exceeds cap {}", s.k(), growth::STEMS_CAP),
+                                );
                             }
                             (0..(1u64 << s.k())).map(|m| GrowInput::Select(growth::mask_list(m))).collect()
                         }
@@ -1427,8 +1539,11 @@ fn m_process(c: &J) -> R<()> {
                                 if !p.invariant(&t) {
                                     // counterexample: the first state whose successor fails (§4.1)
                                     return Err(Fail::KS(
-                                        KernelError::new(ErrorCode::InvariantFails, format!("successor of {} fails", state_show(s)))
-                                            .at_step(t.k() as u64),
+                                        KernelError::new(
+                                            ErrorCode::InvariantFails,
+                                            format!("successor of {} fails", state_show(s)),
+                                        )
+                                        .at_step(t.k() as u64),
                                         s.clone(),
                                     ));
                                 }
@@ -1525,7 +1640,8 @@ fn m_process(c: &J) -> R<()> {
             if o.n() != n {
                 return m(format!("class {name}: causet has {} elements, expected {n}", o.n()));
             }
-            let members = classes.get(&growth::canonical(&o)?).ok_or_else(|| Fail::M(format!("class {name} not grown")))?;
+            let members =
+                classes.get(&growth::canonical(&o)?).ok_or_else(|| Fail::M(format!("class {name} not grown")))?;
             let pc = members.iter().try_fold(Rat::ZERO, |a, (_, x)| a.add(*x))?;
             let w = members.len() as i128;
             let pj = cl
@@ -1570,15 +1686,24 @@ fn m_process(c: &J) -> R<()> {
                         return ferr(format!("{h}: a two-state predicate is not a liveness target"));
                     }
                 }
-                Pred { over_step: false, holds: strs(pj.get("holds")), zero: strs(pj.get("zero")), nonzero: strs(pj.get("nonzero")) }
+                Pred {
+                    over_step: false,
+                    holds: strs(pj.get("holds")),
+                    zero: strs(pj.get("zero")),
+                    nonzero: strs(pj.get("nonzero")),
+                }
             }
             (None, Some(z)) => Pred { over_step: false, holds: vec![], zero: strs(Some(z)), nonzero: vec![] },
             _ => return ferr("live needs exactly one of zero | predicate"),
         };
         let starts: Vec<GrowState> = match lv.get("starts") {
             Some(J::Str(s)) if s == "reachable" => {
-                let kmax_i = lv.get("states_k_max").and_then(J::int).ok_or_else(|| Fail::F(crate::FormatError::new("starts = 'reachable' requires states_k_max")))?;
-                let kmax = usize::try_from(kmax_i).map_err(|_| Fail::F(crate::FormatError::new(format!("states_k_max {kmax_i} must be >= 0"))))?;
+                let kmax_i = lv
+                    .get("states_k_max")
+                    .and_then(J::int)
+                    .ok_or_else(|| Fail::F(crate::FormatError::new("starts = 'reachable' requires states_k_max")))?;
+                let kmax = usize::try_from(kmax_i)
+                    .map_err(|_| Fail::F(crate::FormatError::new(format!("states_k_max {kmax_i} must be >= 0"))))?;
                 let mut v = Vec::new();
                 for k in 0..=kmax {
                     for s in growth::natural_causets(k)? {
@@ -1606,20 +1731,28 @@ fn m_process(c: &J) -> R<()> {
         };
         let g = Grow { cap, inv: p.g.inv, start: GrowState::empty() };
         let input_kind = c.get("input").map(J::str);
-        let explicit: Vec<GrowInput> = c.get("input_set").map(J::arr).unwrap_or(&[]).iter().map(&mk_input).collect::<R<_>>()?;
+        let explicit: Vec<GrowInput> =
+            c.get("input_set").map(J::arr).unwrap_or(&[]).iter().map(&mk_input).collect::<R<_>>()?;
         let enumerate = |s: &GrowState| -> R<Vec<GrowInput>> {
             match input_kind {
-                Some("stem") => Ok(growth::try_stems(s)?.into_iter().map(|m| GrowInput::Stem(growth::mask_list(m))).collect()),
+                Some("stem") => {
+                    Ok(growth::try_stems(s)?.into_iter().map(|m| GrowInput::Stem(growth::mask_list(m))).collect())
+                }
                 Some("selection") => {
                     if s.k() > growth::STEMS_CAP {
-                        return kerr(ErrorCode::Overflow, format!("selection k = {} exceeds cap {}", s.k(), growth::STEMS_CAP));
+                        return kerr(
+                            ErrorCode::Overflow,
+                            format!("selection k = {} exceeds cap {}", s.k(), growth::STEMS_CAP),
+                        );
                     }
                     Ok((0..(1u64 << s.k())).map(|m| GrowInput::Select(growth::mask_list(m))).collect())
                 }
                 _ => Ok(explicit.clone()),
             }
         };
-        let ok_after = |t: &GrowState, e: &Emit<growth::GrowOut, usize>| -> R<bool> { Ok(matches!(e, Emit::Out(_)) && target.holds(t)?) };
+        let ok_after = |t: &GrowState, e: &Emit<growth::GrowOut, usize>| -> R<bool> {
+            Ok(matches!(e, Emit::Out(_)) && target.holds(t)?)
+        };
         // finite tree search, depth <= within (§5.3)
         fn search(
             g: &Grow,
@@ -1676,7 +1809,13 @@ fn m_process(c: &J) -> R<()> {
                 Mode::All => search(&g, s, within, true, &enumerate, &ok_after)?,
             };
             if !reached {
-                return Err(Fail::KS(KernelError::new(ErrorCode::LivenessFails, format!("start {} misses the target within {within}", state_show(s))), s.clone()));
+                return Err(Fail::KS(
+                    KernelError::new(
+                        ErrorCode::LivenessFails,
+                        format!("start {} misses the target within {within}", state_show(s)),
+                    ),
+                    s.clone(),
+                ));
             }
         }
         if let Some(w) = lv.get("expect_starts").and_then(J::int) {
@@ -1695,60 +1834,60 @@ fn legacy_live(c: &J, lv: &J, cap: usize, inv: GrowInvariants) -> R<()> {
     let _ = c;
     let p = SuiteGrow { g: Grow { cap, inv, start: GrowState::empty() }, preds: vec![] };
 
-        // Spec v0.1 §4.1 defines `live{within, zero, starts}` (numeric state boxes).
-        // Growth entries use the legacy shape `live{psi, B, policy,
-        // states_k_max, expect_checked}`. This runner maps it
-        // explicitly (NOT_ENFORCED.md, "legacy live"): B -> within, psi -> one of a
-        // closed list of growth predicates, policy -> a closed list of input
-        // policies, states_k_max -> starts = every natural causet with k <= K0.
-        // Any other key or name is a FormatError.
-        let keys: Vec<&str> = lv.obj().iter().map(|(k, _)| k.as_str()).collect();
-        if keys.iter().any(|k| ["within", "zero", "starts"].contains(k)) {
-            return ferr("spec-form live{within, zero, starts} is defined for numeric state boxes, not growth processes");
+    // Spec v0.1 §4.1 defines `live{within, zero, starts}` (numeric state boxes).
+    // Growth entries use the legacy shape `live{psi, B, policy,
+    // states_k_max, expect_checked}`. This runner maps it
+    // explicitly (NOT_ENFORCED.md, "legacy live"): B -> within, psi -> one of a
+    // closed list of growth predicates, policy -> a closed list of input
+    // policies, states_k_max -> starts = every natural causet with k <= K0.
+    // Any other key or name is a FormatError.
+    let keys: Vec<&str> = lv.obj().iter().map(|(k, _)| k.as_str()).collect();
+    if keys.iter().any(|k| ["within", "zero", "starts"].contains(k)) {
+        return ferr("spec-form live{within, zero, starts} is defined for numeric state boxes, not growth processes");
+    }
+    if let Some(k) = keys.iter().find(|k| !["psi", "B", "policy", "states_k_max", "expect_checked"].contains(k)) {
+        return ferr(format!("unknown live key {k:?}"));
+    }
+    LEGACY_LIVE.with(|n| n.set(n.get() + 1));
+    let bound = match lv.get("B") {
+        None | Some(J::Null) => None,
+        Some(b) => match b.int() {
+            Some(b) if b >= 1 => Some(b as u64),
+            _ => return ferr(format!("live.B must be an integer >= 1 or null, got {}", jshow(b))),
+        },
+    };
+    let kmax = match lv.get("states_k_max").and_then(J::int) {
+        Some(k) if (0..=7).contains(&k) => k as usize,
+        Some(k) => return ferr(format!("legacy live states_k_max = {k} out of range 0..=7")),
+        None => return ferr("legacy live needs states_k_max (the start set)"),
+    };
+    if bound.is_some_and(|b| b > 1000) {
+        return ferr("legacy live bound B exceeds 1000");
+    }
+    match lv.get("psi").map(J::str) {
+        Some("newborn is a post" | "newborn is a post (eventually)") => {}
+        o => return ferr(format!("unknown liveness predicate psi = {o:?}")),
+    }
+    if lv.get("policy").map(J::str) != Some("gregarious_mod3") {
+        return ferr(format!("unknown liveness policy {:?}", lv.get("policy").map(J::str)));
+    }
+    let mut checked = 0i128;
+    for k in 0..=kmax {
+        for s in growth::natural_causets(k)? {
+            let pol = Policy { g: Grow { cap, inv: p.g.inv, start: GrowState::from_pasts(s.pasts.clone()) } };
+            let steps = vec![(); bound.unwrap_or(0) as usize];
+            bounded_live(&pol, bound, &steps, |t: &GrowState, e| {
+                matches!(e, Emit::Out(_)) && t.pasts.last().is_some_and(|last| *last == (1u64 << (t.k() - 1)) - 1)
+            })?;
+            checked += 1;
         }
-        if let Some(k) = keys.iter().find(|k| !["psi", "B", "policy", "states_k_max", "expect_checked"].contains(k)) {
-            return ferr(format!("unknown live key {k:?}"));
+    }
+    if let Some(w) = lv.get("expect_checked").and_then(J::int) {
+        if w != checked {
+            return m(format!("liveness: crate checked {checked}, suite {w}"));
         }
-        LEGACY_LIVE.with(|n| n.set(n.get() + 1));
-        let bound = match lv.get("B") {
-            None | Some(J::Null) => None,
-            Some(b) => match b.int() {
-                Some(b) if b >= 1 => Some(b as u64),
-                _ => return ferr(format!("live.B must be an integer >= 1 or null, got {}", jshow(b))),
-            },
-        };
-        let kmax = match lv.get("states_k_max").and_then(J::int) {
-            Some(k) if (0..=7).contains(&k) => k as usize,
-            Some(k) => return ferr(format!("legacy live states_k_max = {k} out of range 0..=7")),
-            None => return ferr("legacy live needs states_k_max (the start set)"),
-        };
-        if bound.is_some_and(|b| b > 1000) {
-            return ferr("legacy live bound B exceeds 1000");
-        }
-        match lv.get("psi").map(J::str) {
-            Some("newborn is a post" | "newborn is a post (eventually)") => {}
-            o => return ferr(format!("unknown liveness predicate psi = {o:?}")),
-        }
-        if lv.get("policy").map(J::str) != Some("gregarious_mod3") {
-            return ferr(format!("unknown liveness policy {:?}", lv.get("policy").map(J::str)));
-        }
-        let mut checked = 0i128;
-        for k in 0..=kmax {
-            for s in growth::natural_causets(k)? {
-                let pol = Policy { g: Grow { cap, inv: p.g.inv, start: GrowState::from_pasts(s.pasts.clone()) } };
-                let steps = vec![(); bound.unwrap_or(0) as usize];
-                bounded_live(&pol, bound, &steps, |t: &GrowState, e| {
-                    matches!(e, Emit::Out(_)) && t.pasts.last().is_some_and(|last| *last == (1u64 << (t.k() - 1)) - 1)
-                })?;
-                checked += 1;
-            }
-        }
-        if let Some(w) = lv.get("expect_checked").and_then(J::int) {
-            if w != checked {
-                return m(format!("liveness: crate checked {checked}, suite {w}"));
-            }
-        }
-        Ok(())
+    }
+    Ok(())
 }
 
 /// Closed process: input chosen by the policy "all elements if |C| ≡ 2 (mod 3), else ∅".
@@ -1785,10 +1924,13 @@ pub fn check(c: &J) -> R<()> {
         "conv_pair" if spec_v02_shapes() => {
             let k = c.get("construct");
             for (x, strict) in [("P", false), ("S", true)] {
-                common::precheck_slot(c.get(x), k.and_then(|k| k.get(x)), strict, &format!("conv_pair.{x}")).map_err(slot_fail)?;
+                common::precheck_slot(c.get(x), k.and_then(|k| k.get(x)), strict, &format!("conv_pair.{x}"))
+                    .map_err(slot_fail)?;
             }
-            let p = common::fill_slot(c.get("P"), k.and_then(|k| k.get("P")), false, "conv_pair.P").map_err(slot_fail)?;
-            let s = common::fill_slot(c.get("S"), k.and_then(|k| k.get("S")), true, "conv_pair.S").map_err(slot_fail)?;
+            let p =
+                common::fill_slot(c.get("P"), k.and_then(|k| k.get("P")), false, "conv_pair.P").map_err(slot_fail)?;
+            let s =
+                common::fill_slot(c.get("S"), k.and_then(|k| k.get("S")), true, "conv_pair.S").map_err(slot_fail)?;
             match (p, s) {
                 (common::Sealed::Order(p), common::Sealed::Strict(s)) => Ok(conv_pair(&p, &s)?),
                 _ => kerr(ErrorCode::KindMismatch, "conv_pair needs (Order, StrictOrder)"),
@@ -1796,8 +1938,13 @@ pub fn check(c: &J) -> R<()> {
         }
         "conv_pair" => {
             let cx = new_ctx(c)?;
-            let pv = cx.eval_str(c.get("P").ok_or_else(|| Fail::F(crate::FormatError::new("check missing required 'P'")))?.str())?;
-            let CV::Strict(sv) = cx.eval_str(c.get("S").ok_or_else(|| Fail::F(crate::FormatError::new("check missing required 'S'")))?.str())? else {
+            let pv = cx.eval_str(
+                c.get("P").ok_or_else(|| Fail::F(crate::FormatError::new("check missing required 'P'")))?.str(),
+            )?;
+            let CV::Strict(sv) = cx.eval_str(
+                c.get("S").ok_or_else(|| Fail::F(crate::FormatError::new("check missing required 'S'")))?.str(),
+            )?
+            else {
                 return kerr(ErrorCode::UncertifiedOrder, "conv_pair: S must be a StrictOrder");
             };
             conv_pair(need_order(&pv)?, &sv)?;
@@ -1817,13 +1964,19 @@ pub fn check(c: &J) -> R<()> {
             Ok(())
         }
         "reject" => {
-            let want = c.get("expect_error").ok_or_else(|| Fail::F(crate::FormatError::new("reject: missing required 'expect_error'")))?.str();
-            let inner = c.get("inner").ok_or_else(|| Fail::F(crate::FormatError::new("reject: missing required 'inner'")))?;
+            let want = c
+                .get("expect_error")
+                .ok_or_else(|| Fail::F(crate::FormatError::new("reject: missing required 'expect_error'")))?
+                .str();
+            let inner =
+                c.get("inner").ok_or_else(|| Fail::F(crate::FormatError::new("reject: missing required 'inner'")))?;
             let r = check(inner);
             if let Some(ce) = c.get("expect_counterexample") {
                 match &r {
                     Err(Fail::KS(_, st)) if state_matches(st, ce) => {}
-                    Err(Fail::KS(_, st)) => return m(format!("counterexample: crate {}, suite {}", state_show(st), jshow(ce))),
+                    Err(Fail::KS(_, st)) => {
+                        return m(format!("counterexample: crate {}, suite {}", state_show(st), jshow(ce)))
+                    }
                     _ => return m("suite expects a counterexample; crate reported none"),
                 }
             }
@@ -1898,7 +2051,9 @@ pub fn run_causal_set_suite() {
                 println!("FAIL  {id}: {f}");
                 fails.push(id.to_string());
             }
-            Err(Fail::U(s)) => { println!("SKIP {id} ({s})"); }
+            Err(Fail::U(s)) => {
+                println!("SKIP {id} ({s})");
+            }
             Err(Fail::M(s)) => {
                 println!("FAIL  {id}: {s}");
                 fails.push(id.to_string());
@@ -1929,7 +2084,9 @@ pub fn run_causal_set_suite() {
                 println!("FAIL  {id}: kernel error {k}; suite expects FormatError {want:?}");
                 fails.push(id.to_string());
             }
-            Err(Fail::U(s)) => { println!("SKIP {id} ({s})"); }
+            Err(Fail::U(s)) => {
+                println!("SKIP {id} ({s})");
+            }
             Err(Fail::M(s)) => {
                 println!("FAIL  {id}: {s}; suite expects FormatError {want:?}");
                 fails.push(id.to_string());
@@ -1937,7 +2094,10 @@ pub fn run_causal_set_suite() {
         }
     }
     println!("causal-set format tests: {ft_ok}/{} pass", fts.len());
-    println!("legacy live{{psi,B,policy,states_k_max}} entries checked via the documented mapping: {}", LEGACY_LIVE.with(std::cell::Cell::get));
+    println!(
+        "legacy live{{psi,B,policy,states_k_max}} entries checked via the documented mapping: {}",
+        LEGACY_LIVE.with(std::cell::Cell::get)
+    );
     assert!(fails.is_empty(), "disagreements: {fails:?}");
 }
 
@@ -1958,9 +2118,13 @@ pub fn run_stem_count_up_to_four() {
 /// Closed objects (v0.1.1): unknown fields in live / predicate / exhaustive /
 /// factorization items are format errors; other objects are open.
 pub fn run_closed_objects_rules() {
-    let bad = parse_json(r#"{"method":"process","input":"stem","live":{"within":1,"predicate":{"holds":["newborn_is_post(R)"]},"inputs":"none","starts":"reachable","states_k_max":1}}"#);
+    let bad = parse_json(
+        r#"{"method":"process","input":"stem","live":{"within":1,"predicate":{"holds":["newborn_is_post(R)"]},"inputs":"none","starts":"reachable","states_k_max":1}}"#,
+    );
     assert!(closed_objects(&bad).unwrap_err().contains("inputs = 'none'"));
-    let bad = parse_json(r#"{"method":"process","certificate":{"factorization":[{"of":"x","c":1,"factors":["x"],"extra":1}]}}"#);
+    let bad = parse_json(
+        r#"{"method":"process","certificate":{"factorization":[{"of":"x","c":1,"factors":["x"],"extra":1}]}}"#,
+    );
     assert!(closed_objects(&bad).unwrap_err().contains("'extra'"));
     let ok = parse_json(r#"{"method":"process","growth":{"delta":1,"cap":3,"anything":2},"id":"Z"}"#);
     assert!(closed_objects(&ok).is_ok());

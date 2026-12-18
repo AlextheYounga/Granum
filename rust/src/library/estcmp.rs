@@ -137,11 +137,10 @@ pub fn cmp(op: EstCmp, a: &Span, b: &Span) -> KResult<Tri> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::kernel::estimate::{Bound, RegCert};
     use crate::kernel::error::ErrorCode;
+    use crate::kernel::estimate::{Bound, RegCert};
     use Tri::{False, True, Undetermined};
 
     fn r(n: i128, d: i128) -> Rat {
@@ -198,7 +197,14 @@ mod tests {
         // A4.1: le(r1, r2) Fails iff lt(r2, r1) Holds; lt(r1, r2) Fails iff le(r2, r1) Holds
         assert_eq!(lt(&x(1, 2), &x(1, 2)).unwrap(), False); // exact lt(1/2, 1/2) Fails
         assert_eq!(le(&x(1, 2), &x(1, 2)).unwrap(), True);
-        let spans = [x(1, 2), x(3, 5), iv(r(1, 2), r(7, 10)), iv(r(7, 10), r(4, 5)), iv(r(3, 5), r(7, 10)), iv(r(3, 5), r(3, 5))];
+        let spans = [
+            x(1, 2),
+            x(3, 5),
+            iv(r(1, 2), r(7, 10)),
+            iv(r(7, 10), r(4, 5)),
+            iv(r(3, 5), r(7, 10)),
+            iv(r(3, 5), r(3, 5)),
+        ];
         for a in &spans {
             for b in &spans {
                 assert_eq!(le(a, b).unwrap() == False, lt(b, a).unwrap() == True);
@@ -209,9 +215,18 @@ mod tests {
 
     #[test]
     fn span_constructors_check_h2_and_forms() {
-        assert_eq!(Span::new(r(1, 2), r(-1, 100)).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::EstBound));
-        assert_eq!(Span::from_half_width(r(1, 2), r(-1, 10)).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::EstBound));
-        assert_eq!(Span::interval(r(1, 2), r(1, 4)).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::EstBound));
+        assert_eq!(
+            Span::new(r(1, 2), r(-1, 100)).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::EstBound)
+        );
+        assert_eq!(
+            Span::from_half_width(r(1, 2), r(-1, 10)).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::EstBound)
+        );
+        assert_eq!(
+            Span::interval(r(1, 2), r(1, 4)).unwrap_err().code,
+            ErrorCode::CertificateInvalid(CertDetail::EstBound)
+        );
         // half_width h -> h² exactly; interval -> centre (lo+hi)/2, h (hi-lo)/2; all three agree
         let a = Span::from_half_width(r(3, 5), r(1, 10)).unwrap();
         let b = Span::new(r(3, 5), r(1, 100)).unwrap();

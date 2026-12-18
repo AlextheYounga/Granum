@@ -13,9 +13,7 @@ use granum_kernel::library::abstraction::{
 use granum_kernel::library::symmetry::{
     presets, GrainMatrix, SiteSpec, Space, SymCert, SymKind, TransportCert, TransportEdge,
 };
-use granum_kernel::{
-    BigInt, Bound, ErrorCode, Form, Grain, Kind, Order, Rat, Set, SiteId, Tern, Z,
-};
+use granum_kernel::{BigInt, Bound, ErrorCode, Form, Grain, Kind, Order, Rat, Set, SiteId, Tern, Z};
 
 fn px() -> Grain {
     Grain::unit("px").unwrap()
@@ -149,11 +147,10 @@ fn gm(rows: Vec<Vec<(Rat, Option<Grain>)>>) -> GrainMatrix {
 
 fn curved_loop() -> TransportCert {
     let one = Some(Grain::one());
-    let id_m = gm(vec![vec![(Rat::ONE, one.clone()), (Rat::ZERO, None)], vec![(Rat::ZERO, None), (Rat::ONE, one.clone())]]);
-    let rot90 = gm(vec![
-        vec![(Rat::ZERO, None), (Rat::from_int(-1), one.clone())],
-        vec![(Rat::ONE, one), (Rat::ZERO, None)],
-    ]);
+    let id_m =
+        gm(vec![vec![(Rat::ONE, one.clone()), (Rat::ZERO, None)], vec![(Rat::ZERO, None), (Rat::ONE, one.clone())]]);
+    let rot90 =
+        gm(vec![vec![(Rat::ZERO, None), (Rat::from_int(-1), one.clone())], vec![(Rat::ONE, one), (Rat::ZERO, None)]]);
     TransportCert::verify(
         &two_site_blue(),
         vec![
@@ -176,7 +173,9 @@ fn path_indexed_transport_exposes_holonomy_and_enables_cross_site_addition() {
     // A one-way transport 0 -> 1 has no holonomy (not a loop).
     let one = Some(Grain::one());
     let id_m = gm(vec![vec![(Rat::ONE, one.clone()), (Rat::ZERO, None)], vec![(Rat::ZERO, None), (Rat::ONE, one)]]);
-    let open = TransportCert::verify(&two_site_blue(), vec![TransportEdge { from: SiteId(0), to: SiteId(1), map: id_m }]).unwrap();
+    let open =
+        TransportCert::verify(&two_site_blue(), vec![TransportEdge { from: SiteId(0), to: SiteId(1), map: id_m }])
+            .unwrap();
     assert!(open.holonomy().is_err());
     assert_eq!(open.path(), &[SiteId(0), SiteId(1)]);
 
@@ -305,7 +304,7 @@ fn strong_congruence_is_stricter_than_weak_acyclicity() {
     // Chain 0 < 1 < 2 < 3. Projection: 0->0, 1->1, 2->0, 3->1 gives quotient 0<1<0? Let's check:
     // 0<1 so class0<class1; 1<2 so class1<class0 -> cycle. Use instead a 5-element order.
     // Diamond with an extra element 4 above 3 is still fine. Construct: classes {0,3}?? cycle.
-    // V-shape: 0 < 1, 0 < 2, 2 < 3. Merge 1 and 3? 
+    // V-shape: 0 < 1, 0 < 2, 2 < 3. Merge 1 and 3?
     let mut r = Rel::empty(4);
     for &(a, b) in &[(0, 0), (1, 1), (2, 2), (3, 3), (0, 1), (0, 2), (2, 3), (0, 3)] {
         r.insert(a, b).unwrap();
@@ -327,7 +326,8 @@ fn verdict(check: &str) -> (String, Option<String>, String) {
     (o.verdict.to_string(), o.tag, o.reason)
 }
 
-const SPACETIME: &str = r#"{"axes":["tick","px"],"form":{"grain":"px^2","tag":"spacetime_1p1","M":[["1@px^2/tick^2",0],[0,"-1@1"]]}}"#;
+const SPACETIME: &str =
+    r#"{"axes":["tick","px"],"form":{"grain":"px^2","tag":"spacetime_1p1","M":[["1@px^2/tick^2",0],[0,"-1@1"]]}}"#;
 
 #[test]
 fn checker_symmetry_claims() {
@@ -375,19 +375,58 @@ fn checker_transport_claims() {
 #[test]
 fn checker_abstraction_claims() {
     let cases: Vec<(&str, &str)> = vec![
-        (r#"{"method":"abstraction","projection":{"codomain":2,"map":[0,1,0,1],"mode":"recoverable"},"target":{"kind":"congruence","step":[[1],[2],[3],[0]],"expect":{"quotient_step":[[1],[0]]}}}"#, "pass"),
-        (r#"{"method":"abstraction","projection":{"codomain":2,"map":[0,0,1,1],"mode":"recoverable"},"target":{"kind":"congruence","step":[[1],[2],[3],[0]]}}"#, "reject"),
-        (r#"{"method":"reject","expect_error":"CertificateInvalid","expect_detail":"congruence","inner":{"method":"abstraction","projection":{"codomain":2,"map":[0,0,1,1],"mode":"recoverable"},"target":{"kind":"congruence","step":[[1],[2],[3],[0]]}}}"#, "reject"),
-        (r#"{"method":"abstraction","projection":{"codomain":2,"map":[0,0,1,1],"mode":"lossy","dropped":"low bit"},"target":{"kind":"nondet_quotient","step":[[1],[2],[3],[0]],"observable":[10,20,50,100],"active":[[0]],"expect":{"transitions":[[[0,1]],[[0,1]]],"intervals":[[10,20]]}}}"#, "pass"),
-        (r#"{"method":"abstraction","projection":{"codomain":2,"map":[0,0,1,1],"mode":"lossy","dropped":""},"target":{"kind":"nondet_quotient","step":[[1],[2],[3],[0]]}}"#, "reject"),
-        (r#"{"method":"abstraction","projection":{"codomain":3,"map":[0,1,1,2],"mode":"recoverable"},"target":{"kind":"coarsen_order","mode":"strong_congruent","order":[[1,1,1,1],[0,1,0,1],[0,0,1,1],[0,0,0,1]],"expect":{"quotient_order":[[1,1,1],[0,1,1],[0,0,1]]}}}"#, "pass"),
-        (r#"{"method":"abstraction","projection":{"codomain":2,"map":[0,1,1,0],"mode":"recoverable"},"target":{"kind":"coarsen_order","mode":"weak_acyclic","order":[[1,1,1,1],[0,1,0,1],[0,0,1,1],[0,0,0,1]]}}"#, "reject"),
-        (r#"{"method":"abstraction","projection":{"codomain":3,"map":[0,1,1,2],"mode":"recoverable"},"target":{"kind":"coarsen_order","mode":"volume_only","order":[[1,1,1,1],[0,1,0,1],[0,0,1,1],[0,0,0,1]],"expect":{"counts":[1,2,1]}}}"#, "pass"),
-        (r#"{"method":"abstraction","target":{"kind":"coarsen_order","mode":"decimate","order":[[1,1,1,1],[0,1,0,1],[0,0,1,1],[0,0,0,1]],"inclusion":[0,1,3],"expect":{"quotient_order":[[1,1,1],[0,1,1],[0,0,1]]}}}"#, "pass"),
-        (r#"{"method":"abstraction","target":{"kind":"coarsen_order","mode":"decimate","order":[[1,1,1,1],[0,1,0,1],[0,0,1,1],[0,0,0,1]],"inclusion":[0,1,1]}}"#, "reject"),
-        (r#"{"method":"abstraction","target":{"kind":"alexandrov_profile","order":[[1,1,1,1],[0,1,0,1],[0,0,1,1],[0,0,0,1]],"event":3,"expect":{"past_profile":[2,0,1],"future_profile":[]}}}"#, "pass"),
-        (r#"{"method":"abstraction","target":{"kind":"vertex_transitive","adjacency":[[1,3],[0,2],[1,3],[0,2]],"generators":[[1,2,3,0]]}}"#, "pass"),
-        (r#"{"method":"abstraction","target":{"kind":"vertex_transitive","adjacency":[[1,3],[0,2],[1,3],[0,2]],"generators":[[0,3,2,1]]}}"#, "reject"),
+        (
+            r#"{"method":"abstraction","projection":{"codomain":2,"map":[0,1,0,1],"mode":"recoverable"},"target":{"kind":"congruence","step":[[1],[2],[3],[0]],"expect":{"quotient_step":[[1],[0]]}}}"#,
+            "pass",
+        ),
+        (
+            r#"{"method":"abstraction","projection":{"codomain":2,"map":[0,0,1,1],"mode":"recoverable"},"target":{"kind":"congruence","step":[[1],[2],[3],[0]]}}"#,
+            "reject",
+        ),
+        (
+            r#"{"method":"reject","expect_error":"CertificateInvalid","expect_detail":"congruence","inner":{"method":"abstraction","projection":{"codomain":2,"map":[0,0,1,1],"mode":"recoverable"},"target":{"kind":"congruence","step":[[1],[2],[3],[0]]}}}"#,
+            "reject",
+        ),
+        (
+            r#"{"method":"abstraction","projection":{"codomain":2,"map":[0,0,1,1],"mode":"lossy","dropped":"low bit"},"target":{"kind":"nondet_quotient","step":[[1],[2],[3],[0]],"observable":[10,20,50,100],"active":[[0]],"expect":{"transitions":[[[0,1]],[[0,1]]],"intervals":[[10,20]]}}}"#,
+            "pass",
+        ),
+        (
+            r#"{"method":"abstraction","projection":{"codomain":2,"map":[0,0,1,1],"mode":"lossy","dropped":""},"target":{"kind":"nondet_quotient","step":[[1],[2],[3],[0]]}}"#,
+            "reject",
+        ),
+        (
+            r#"{"method":"abstraction","projection":{"codomain":3,"map":[0,1,1,2],"mode":"recoverable"},"target":{"kind":"coarsen_order","mode":"strong_congruent","order":[[1,1,1,1],[0,1,0,1],[0,0,1,1],[0,0,0,1]],"expect":{"quotient_order":[[1,1,1],[0,1,1],[0,0,1]]}}}"#,
+            "pass",
+        ),
+        (
+            r#"{"method":"abstraction","projection":{"codomain":2,"map":[0,1,1,0],"mode":"recoverable"},"target":{"kind":"coarsen_order","mode":"weak_acyclic","order":[[1,1,1,1],[0,1,0,1],[0,0,1,1],[0,0,0,1]]}}"#,
+            "reject",
+        ),
+        (
+            r#"{"method":"abstraction","projection":{"codomain":3,"map":[0,1,1,2],"mode":"recoverable"},"target":{"kind":"coarsen_order","mode":"volume_only","order":[[1,1,1,1],[0,1,0,1],[0,0,1,1],[0,0,0,1]],"expect":{"counts":[1,2,1]}}}"#,
+            "pass",
+        ),
+        (
+            r#"{"method":"abstraction","target":{"kind":"coarsen_order","mode":"decimate","order":[[1,1,1,1],[0,1,0,1],[0,0,1,1],[0,0,0,1]],"inclusion":[0,1,3],"expect":{"quotient_order":[[1,1,1],[0,1,1],[0,0,1]]}}}"#,
+            "pass",
+        ),
+        (
+            r#"{"method":"abstraction","target":{"kind":"coarsen_order","mode":"decimate","order":[[1,1,1,1],[0,1,0,1],[0,0,1,1],[0,0,0,1]],"inclusion":[0,1,1]}}"#,
+            "reject",
+        ),
+        (
+            r#"{"method":"abstraction","target":{"kind":"alexandrov_profile","order":[[1,1,1,1],[0,1,0,1],[0,0,1,1],[0,0,0,1]],"event":3,"expect":{"past_profile":[2,0,1],"future_profile":[]}}}"#,
+            "pass",
+        ),
+        (
+            r#"{"method":"abstraction","target":{"kind":"vertex_transitive","adjacency":[[1,3],[0,2],[1,3],[0,2]],"generators":[[1,2,3,0]]}}"#,
+            "pass",
+        ),
+        (
+            r#"{"method":"abstraction","target":{"kind":"vertex_transitive","adjacency":[[1,3],[0,2],[1,3],[0,2]],"generators":[[0,3,2,1]]}}"#,
+            "reject",
+        ),
     ];
     for (c, want) in &cases {
         let (v, tag, why) = verdict(c);
