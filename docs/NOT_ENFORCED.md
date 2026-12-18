@@ -1,7 +1,7 @@
 # NOT_ENFORCED: rules Rust does not enforce at compile time
 
 Pinned to **KERNEL_SPEC_v0.1.1.md** (sha256 `2061e17e2c8d83ccc3dbe0970ef4fd2034ea28a0d3386ec97822b447320091cb`).
-For each rule the group wants, this file says how `ul_kernel` enforces it:
+For each rule the group wants, this file says how `granum_kernel` enforces it:
 
 - **CT**: at compile time.
 - **RT**: by a runtime check that returns a `KernelError`.
@@ -41,7 +41,7 @@ The last section lists where this crate differs from the spec's §8 table.
     - A closed process (no `input`) omits `inputs`. `inputs: "none"` is a format error.
     - A missed target is `LivenessFails`.
     - Finiteness of the input set is a format check, not a type. **Gap** (§8 row 15).
-19. **Legacy v0.1 liveness** (`live{psi, B, policy, states_k_max, expect_checked}`). This form is accepted only with `UL_SPEC=0.1`, for the frozen v0.1 causal-set suite. It is mapped explicitly:
+19. **Legacy v0.1 liveness** (`live{psi, B, policy, states_k_max, expect_checked}`). This form is accepted only with `GRANUM_SPEC=0.1`, for the frozen v0.1 causal-set suite. It is mapped explicitly:
     - `B` → `within`
     - `psi` ∈ {"newborn is a post", "newborn is a post (eventually)"} → `holds newborn_is_post(R)`
     - `policy: gregarious_mod3` → `inputs {policy}`
@@ -55,7 +55,7 @@ The last section lists where this crate differs from the spec's §8 table.
 21. **Every Est declares a bound.** RT. A missing bound is `UndeclaredBound`. A violated or empty interval is `CertificateInvalid[est-bound]`.
 
 ## Suite format
-22. **FormatError is a separate type** (`ul_kernel::FormatError`), never an `ErrorCode`. It is raised for:
+22. **FormatError is a separate type** (`granum_kernel::FormatError`), never an `ErrorCode`. It is raised for:
     - a bare-integer `exhaustive`;
     - an unknown `holds` name or input policy;
     - a claim-level `uses_hypotheses`;
@@ -77,7 +77,7 @@ The last section lists where this crate differs from the spec's §8 table.
 
 ## v0.1.1 tightenings from v0.2 schema notes (enforced in both modes)
 
-These follow from the frozen v0.1.1 specification (§4.1) or v0.2 specification rulings, so they apply to v0.1.1 and `UL_SPEC=0.2`:
+These follow from the frozen v0.1.1 specification (§4.1) or v0.2 specification rulings, so they apply to v0.1.1 and `GRANUM_SPEC=0.2`:
 
 - `predicate.zero` / `predicate.nonzero` are lists of expression strings ("a bare `{zero: "e"}` is not a spec form").
 - `predicate.holds` is a list of calls; each call must use a registry name **and** the spec's argument list (`(R)`, or `(R_prev, R)` for `pasts_unchanged`). Argument checking is part of the closed predicate form.
@@ -87,7 +87,7 @@ These follow from the frozen v0.1.1 specification (§4.1) or v0.2 specification 
 - `certificate.factorization` is a list of closed items with `of` (string), `factors` (list of strings) and `c` an integer or `"p/q"` string. A JSON float in `c` is a format error. `c` stays optional in v0.1.1 (defaults to 1).
 - The test JSON reader no longer panics on a JSON float: it keeps the literal, `int()` refuses it, and the format checks above reject it.
 
-## v0.2-only rules (`UL_SPEC=0.2`; v0.1.1 behaviour unchanged)
+## v0.2-only rules (`GRANUM_SPEC=0.2`; v0.1.1 behaviour unchanged)
 
 - `certificate` closed per method: identity/compute `{factorization}`; sos and sos_multi blocks `{multiplier, multiplier_sos, squares, constraints, uses_hypotheses, factorization}`; process `{inductive, pre_multipliers, exhaustive}`; no certificate on other methods.
 - Envelope `kind` required, in `{exact, identity, inequality, process, rejection, estimate}`; `rejection` ⇒ `check.method = reject`. (The converse is not enforced.) Format tests are not envelope-checked.
@@ -97,7 +97,7 @@ These follow from the frozen v0.1.1 specification (§4.1) or v0.2 specification 
 - `predicate` needs at least one part (v0.1.1 says "each part is optional", so an empty predicate stays legal there).
 - `factorization` item requires `c`.
 
-## Final v0.2 shape rulings (`UL_SPEC=0.2`; `UL_SPEC=0.2-r1` = first-round rules only, used by run (d))
+## Final v0.2 shape rulings (`GRANUM_SPEC=0.2`; `GRANUM_SPEC=0.2-r1` = first-round rules only, used by run (d))
 
 - `order.R`, `conv_pair.P`/`S`: a bare bit-matrix literal **or** a sibling `construct` (`order.construct = c`, `conv_pair.construct = {P?: c, S?: c}`); exactly one per slot, both or neither is a format error. Constructor `c` is closed: `{perm2d: [σ, τ]}` | `{to_reflexive: c}` | `{to_strict: c}` | `{rule: …}`.
 - `perm2d` builds the **StrictOrder** (2D dominance, x < y iff u_x < u_y and v_x < v_y); no flags. `to_reflexive` / `to_strict` wrap it. Kinds are checked before anything is built, so a strict construct in a reflexive slot (`order.R` without `strict: true`, `conv_pair.P`) is the kernel error `KindMismatch`, not a format error, and comes before PermCert (`CertificateInvalid[perm]`).
@@ -110,14 +110,14 @@ These follow from the frozen v0.1.1 specification (§4.1) or v0.2 specification 
 - Not ruled, accepted as is: `process.step` as `{map: {…}}` (lowered to the map) or a bare name→expr map; a named-rule step (`{rule…}` or a string) is SKIPped.
 - v0.2 format tests whose `expect_format_error` is jsonschema wording (e.g. "should not be valid under …") pass if the crate raises a FormatError; the differing text is printed as `TEXT`.
 
-## v0.2: construct detail paths and Est comparisons (`UL_SPEC=0.2`; ADDENDUM sha256 `ee415533d27c9b11e47974d19bd6ea17fba6ee34caa3c7dd486e980a3fb4ca57`, A1–A4.7)
+## v0.2: construct detail paths and Est comparisons (`GRANUM_SPEC=0.2`; ADDENDUM sha256 `ee415533d27c9b11e47974d19bd6ea17fba6ee34caa3c7dd486e980a3fb4ca57`, A1–A4.7)
 
 - **A1 paths (A4.6 as corrected at 15:30).** RT. Kinds are checked at every layer, innermost first. In v0.2 only a `KindMismatch` carries a path, written `<path>: <text>`. Paths follow A1 and the schema's `constructor_layer` pattern exactly: an inner layer is rooted at `construct` (`construct.to_strict.arg`, `construct.P.to_reflexive.arg`, `strict_form.construct.to_strict.arg`); a wrong kind at the outermost layer names the slot (`order.R`, `order.strict_form`, `conv_pair.P`, `conv_pair.S`). The slot-to-root mapping is `common::construct_root`. `CertificateInvalid` (for example `perm` from `perm2d`, or `refl`/`trans` when a slot is sealed) and every other non-mismatch error keep the bare spec 4.2 tag and carry no path; paths for those are deferred to v0.3.
 - **Comparing `expect_detail` (both runners, `common::detail_matches`).** For a `KindMismatch` whose `expect_detail` is in the A1 grammar (`<path> ": " <text>`, segments `[A-Za-z][A-Za-z0-9_]*`), only the path is compared. The comparison is exact and segment by segment, with no re-rooting, so `constructX` or `order.Rx` never match. The crate's own path must also fit the `constructor_layer` pattern (`common::is_layer_path`). The text is never compared. Every other case compares the bare detail tag (`perm`, `trans`, `undetermined`, …): every other code, a non-A1 `expect_detail`, and all legacy modes.
 - **Est comparisons** (`library::estcmp`, the single code path for exact values and estimates in both runners). Each side is a `Span` (centre c, squared half-width h²). Its fields are private, and every constructor checks h² ≥ 0 (`CertificateInvalid[est-bound]`). Bound forms (A4.2): an exact value has h² = 0; `half_width` h is converted exactly to h·h; `half_width_sq` is used as given; an interval [lo, hi] gives c = (lo+hi)/2 and h = (hi−lo)/2. The reported estimate r is never the centre of an interval. The test is A2's: `le` Holds iff d ≥ 0, a ≥ 0 and a² ≥ 4h1²h2², Fails iff `lt(r2, r1)` Holds; `lt` is the strict analogue and Fails iff `le(r2, r1)` Holds (A4.1, so exact `lt(1/2, 1/2)` Fails); `eq` Holds iff both h are 0 and the centres are equal, and Fails iff `lt` Holds either way.
 - **Undetermined (A4.5).** `Tri::holds()`. An Undetermined result used anywhere (compared with any expected value, or used in arithmetic) is `EstimateAsExact[undetermined]` (`ErrorCode::EstimateAsExact(Some(EstDetail::Undetermined))`; the reject tag `undetermined`). A certified False claimed true is an ordinary mismatch (CheckFailed). Other EstimateAsExact causes carry no detail.
 - **Certification only from the registry (A4.3, A4.7).** `library::estreg` is the estimator registry. A4.7 allows a fixed table in each checker for v0.2 (a registry file comes in v0.3), so it is a static table in the crate: entries `{name, params, value, half_width: None | HalfWidth | HalfWidthSq}`, not user-extensible. The only entry is `bernoulli` (param `r`, value r(1−r), a variance), with no certified half-width (A3), so any comparison on it is `EstimateAsExact`. The certificate is the sealed `RegCert`, which only the registry can create, so a bound written in a claim cannot certify. Runner side (both runners): `estimator(name, r)` must have exactly 2 arguments. The former crate-only third `h²` argument is a FormatError (A4.3; the expression grammar has no such argument). A Wildberger est literal's bound object is `{estimator, params}` only (schema `est_value`, `additionalProperties: false`), so a `half_width`/`half_width_sq` key there is a FormatError. Extra `params` are schema-valid and ignored: they never certify.
-- **Comparison vocabulary (A2, A4.4).** RT at the format layer, before anything is evaluated (`closed_objects` → `comparison_rules`). Each string field of the claim is parsed as an expression (free-text keys `expect_detail`, `expect_format_error`, `note(s)`, `title` are skipped). The following are FormatErrors: `ge`/`gt` (`ge is not a v0.2 built-in`); `est_le` (`est_le is retired in v0.2`); `le`/`lt`/`eq` with other than two arguments (`lt takes two arguments`); `estimator` with other than two. A string that does not parse falls back to a lexical scan for the `ge(`/`gt(`/`est_le(` names. The runners repeat the arity check as a backstop. Builtins in both runners: `le`, `lt`, `eq`. The Wildberger runner now takes v0.2 est literal inputs `{est, n, bound}` in `compute` (rational domains). A top-level `le`/`lt`/`eq` in a `let` gives a three-valued result. An Est used anywhere else is `EstimateAsExact`. A comparison nested inside another expression is SKIP. `UL_SPEC=0.1`, v0.1.1 and `0.2-r1` are unchanged (`est_le` is still the builtin there, and ge/gt are unknown names).
+- **Comparison vocabulary (A2, A4.4).** RT at the format layer, before anything is evaluated (`closed_objects` → `comparison_rules`). Each string field of the claim is parsed as an expression (free-text keys `expect_detail`, `expect_format_error`, `note(s)`, `title` are skipped). The following are FormatErrors: `ge`/`gt` (`ge is not a v0.2 built-in`); `est_le` (`est_le is retired in v0.2`); `le`/`lt`/`eq` with other than two arguments (`lt takes two arguments`); `estimator` with other than two. A string that does not parse falls back to a lexical scan for the `ge(`/`gt(`/`est_le(` names. The runners repeat the arity check as a backstop. Builtins in both runners: `le`, `lt`, `eq`. The Wildberger runner now takes v0.2 est literal inputs `{est, n, bound}` in `compute` (rational domains). A top-level `le`/`lt`/`eq` in a `let` gives a three-valued result. An Est used anywhere else is `EstimateAsExact`. A comparison nested inside another expression is SKIP. `GRANUM_SPEC=0.1`, v0.1.1 and `0.2-r1` are unchanged (`est_le` is still the builtin there, and ge/gt are unknown names).
 
 ## v0.2 causal half (run (f))
 

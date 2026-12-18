@@ -1,4 +1,4 @@
-//! # ul_kernel — finite, exact kernel for the universal math language (v0)
+//! # granum_kernel — finite, exact kernel for Granum (base-unit mathematics) (v0)
 //!
 //! Reference implementation of the runtime checks of `KERNEL_SPEC_v0.1.1.md`.
 //!

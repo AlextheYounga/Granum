@@ -1,15 +1,15 @@
 [package]
-name = "ul_kernel"
+name = "granum_kernel"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
-description = "Finite, exact kernel for the universal math language: bounded naturals, finite sets, multisets, certified partial orders, exact rationals, chromogeometry, bounded processes, and explicitly-inexact estimates."
+description = "Finite, exact kernel for Granum (base-unit mathematics): bounded naturals, finite sets, multisets, certified partial orders, exact rationals, chromogeometry, bounded processes, and explicitly-inexact estimates."
 license = "MIT OR Apache-2.0"
 publish = false
 
 [[bin]]
-name = "ul_check"
-path = "src/bin/ul_check.rs"
+name = "granum_check"
+path = "src/bin/granum_check.rs"
 # The bin compiles the conformance runners in tests/ as modules; their #[test]
 # functions already run in the `suite` / `causal` test targets.
 test = false

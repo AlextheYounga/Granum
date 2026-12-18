@@ -1,5 +1,5 @@
 //! Unified claim checker module (`algebra` + `causal` halves) shared by the
-//! conformance tests and the `ul_check` CLI binary.
+//! conformance tests and the `granum_check` CLI binary.
 //!
 //! Routing between halves is strictly semantic (§4.1): non-semantic metadata
 //! (`area`, `source`, `id`, `title`, `claim`, `notes`) is never inspected.
@@ -14,7 +14,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use crate::{ErrorCode, EstDetail, FormatError, KernelError};
 use common::{parse_json_strict, with_spec, SpecMode, J};
 
-pub const KERNEL_VERSION: &str = "ul_kernel v0.2";
+pub const KERNEL_VERSION: &str = "granum v0.2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuiteHalf {
@@ -31,7 +31,7 @@ impl SuiteHalf {
     }
 }
 
-/// One line of `ul_check` output.
+/// One line of `granum_check` output.
 #[derive(Debug, Clone)]
 pub struct Out {
     pub verdict: &'static str,

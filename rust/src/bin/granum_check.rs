@@ -1,7 +1,7 @@
-//! `ul_check`: judge ONE suite claim (a single suite entry, JSON) with the
-//! `ul_kernel` v0.2 rules and print exactly one line of JSON.
+//! `granum_check`: judge ONE suite claim (a single suite entry, JSON) with the
+//! `granum_kernel` v0.2 rules and print exactly one line of JSON.
 //!
-//! Usage: `ul_check [--suite wildberger|causal] [FILE|-]` (stdin when FILE is
+//! Usage: `granum_check [--suite wildberger|causal] [FILE|-]` (stdin when FILE is
 //! absent or `-`).
 //! Exit codes:
 //! - 0: judged (`pass`, `reject`, `undetermined`)
@@ -13,9 +13,9 @@
 
 use std::io::Read;
 
-use ul_kernel::checker::{judge_claim_text, Out, SuiteHalf};
+use granum_kernel::checker::{judge_claim_text, Out, SuiteHalf};
 
-const USAGE: &str = "usage: ul_check [--suite wildberger|causal] [FILE|-]   (reads one suite entry JSON from FILE or stdin)";
+const USAGE: &str = "usage: granum_check [--suite wildberger|causal] [FILE|-]   (reads one suite entry JSON from FILE or stdin)";
 
 fn run() -> Out {
     let mut half: Option<SuiteHalf> = None;

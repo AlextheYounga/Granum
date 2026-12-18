@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "ul_kernel/schema_v0.1.1.json",
-  "title": "ul_kernel: v0.1.1 closed suite objects (KERNEL_SPEC_v0.1.1 §4.1)",
-  "description": "Hand-written, mirroring the allow-lists in rust/tests/common/mod.rs::closed_objects. Not derived by schemars: the crate has no serde types. Only the objects the spec fully defines are closed (additionalProperties false); everything else is open in v0.1.1. Updated for v0.2 schema alignment: predicate parts are lists, holds calls carry the spec argument lists, R_prev needs over:'step', input_set is the object form only, factorization.c is an integer or \"p/q\". v0.2-only rules (UL_SPEC=0.2) are not encoded here; see docs/NOT_ENFORCED.md.",
+  "$id": "granum_kernel/schema_v0.1.1.json",
+  "title": "granum_kernel: v0.1.1 closed suite objects (KERNEL_SPEC_v0.1.1 §4.1)",
+  "description": "Hand-written, mirroring the allow-lists in rust/tests/common/mod.rs::closed_objects. Not derived by schemars: the crate has no serde types. Only the objects the spec fully defines are closed (additionalProperties false); everything else is open in v0.1.1. Updated for v0.2 schema alignment: predicate parts are lists, holds calls carry the spec argument lists, R_prev needs over:'step', input_set is the object form only, factorization.c is an integer or \"p/q\". v0.2-only rules (GRANUM_SPEC=0.2) are not encoded here; see docs/NOT_ENFORCED.md.",
   "$defs": {
     "expr": {
       "type": "string"
@@ -52,7 +52,7 @@
           }
         }
       },
-      "description": "§4.1: each part optional (empty allowed in v0.1.1; UL_SPEC=0.2 requires ≥1 part). Parts are lists."
+      "description": "§4.1: each part optional (empty allowed in v0.1.1; GRANUM_SPEC=0.2 requires ≥1 part). Parts are lists."
     },
     "inline_invariant": {
       "type": "object",
@@ -316,7 +316,7 @@
           "$ref": "#/$defs/exprs"
         }
       },
-      "description": "closed, integer entries; c optional in v0.1.1 (defaults to 1), required under UL_SPEC=0.2"
+      "description": "closed, integer entries; c optional in v0.1.1 (defaults to 1), required under GRANUM_SPEC=0.2"
     },
     "certificate": {
       "type": "object",
@@ -334,7 +334,7 @@
           "$ref": "#/$defs/exprs"
         }
       },
-      "description": "open in v0.1.1 except the listed sub-objects; closed per method only under UL_SPEC=0.2 (not in this schema)"
+      "description": "open in v0.1.1 except the listed sub-objects; closed per method only under GRANUM_SPEC=0.2 (not in this schema)"
     },
     "check": {
       "type": "object",

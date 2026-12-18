@@ -1470,7 +1470,7 @@ fn m_process(c: &J) -> R<()> {
     Ok(())
 }
 
-/// Frozen v0.1 run only (`UL_SPEC=0.1`): legacy `live{psi, B, policy,
+/// Frozen v0.1 run only (`GRANUM_SPEC=0.1`): legacy `live{psi, B, policy,
 /// states_k_max, expect_checked}`, mapped explicitly as documented in
 /// NOT_ENFORCED.md ("legacy live"). Under v0.1.1 these keys are format errors.
 fn legacy_live(c: &J, lv: &J, cap: usize, inv: GrowInvariants) -> R<()> {
@@ -1625,13 +1625,13 @@ pub fn check(c: &J) -> R<()> {
 }
 
 /// Judge one suite entry exactly as `causal_set_suite` does (envelope, then
-/// the claim). Shared with the `ul_check` binary. Ok = PASS, Err = FAIL.
+/// the claim). Shared with the `granum_check` binary. Ok = PASS, Err = FAIL.
 pub fn judge_entry(e: &J) -> R<()> {
     common::v02_envelope(e).map_err(|m| Fail::F(crate::FormatError::new(m))).and_then(|()| check(e.get("check").unwrap()))
 }
 
 /// Judge one `format_tests` item exactly as `causal_set_suite` does. Shared
-/// with the `ul_check` binary.
+/// with the `granum_check` binary.
 pub fn judge_format_test(e: &J) -> R<()> {
     check(e.get("check").unwrap())
 }

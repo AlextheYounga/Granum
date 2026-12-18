@@ -1,6 +1,6 @@
 # Floats are banned in this crate. `float_arithmetic` only catches arithmetic;
 # this also catches merely *naming* a float type.
 disallowed-types = [
-    { path = "f32", reason = "no floats in ul_kernel: use Rat or Estimate" },
-    { path = "f64", reason = "no floats in ul_kernel: use Rat or Estimate" },
+    { path = "f32", reason = "no floats in granum_kernel: use Rat or Estimate" },
+    { path = "f64", reason = "no floats in granum_kernel: use Rat or Estimate" },
 ]

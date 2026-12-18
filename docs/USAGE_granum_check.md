@@ -1,21 +1,21 @@
-# ul_check — judge one claim with ul_kernel (v0.2)
+# granum_check — judge one claim with granum_kernel (v0.2)
 
-`ul_check` reads **one** suite entry (a JSON object of the same shape as one item of
+`granum_check` reads **one** suite entry (a JSON object of the same shape as one item of
 `entries` or `format_tests` in `schema_v0.2/wildberger_suite_v0.2.json` or
 `schema_v0.2/causal_suite_v02_preview.json`). It judges the entry with the same code the
 conformance harness uses and prints **exactly one line** of JSON to stdout. The judging
 code is not reimplemented: the binary compiles `tests/suite.rs` and `tests/causal.rs` in as
 modules and calls their `judge_entry` / `judge_format_test` / `check`.
 
-It always uses v0.2 semantics. `UL_SPEC` is forced to `0.2`, whatever the environment says.
+It always uses v0.2 semantics. `GRANUM_SPEC` is forced to `0.2`, whatever the environment says.
 
 ## Build and run
 
 ```sh
 cd rust && cargo build --release
-./target/release/ul_check claim.json           # from a file
-./target/release/ul_check < claim.json         # from stdin (or FILE = -)
-./target/release/ul_check --suite causal claim.json
+./target/release/granum_check claim.json           # from a file
+./target/release/granum_check < claim.json         # from stdin (or FILE = -)
+./target/release/granum_check --suite causal claim.json
 ```
 
 `--suite wildberger|causal` picks the runner. If you leave it out, the binary guesses from
@@ -35,7 +35,7 @@ suites, but a GUI should pass `--suite` when it knows which suite the entry came
  "partial":true|false,
  "id":"<entry id> | null",
  "suite":"wildberger|causal|null",
- "kernel":"ul_kernel v0.2"}
+ "kernel":"granum v0.2"}
 ```
 
 (The output is a single line. It is wrapped here only to make it readable.)
@@ -60,8 +60,8 @@ harness counts the refusal as correct. For an ordinary claim with no stated expe
 Pass (Wildberger RT-01):
 
 ```sh
-$ python3 -c "import json;print(json.dumps(json.load(open('../schema_v0.2/wildberger_suite_v0.2.json'))['entries'][0]))" | target/release/ul_check
-{"verdict":"pass","tag":null,"path":null,"reason":"claim verified exactly by the kernel","matches_expected":null,"expected":null,"partial":false,"id":"RT-01","suite":"wildberger","kernel":"ul_kernel v0.2"}
+$ python3 -c "import json;print(json.dumps(json.load(open('../schema_v0.2/wildberger_suite_v0.2.json'))['entries'][0]))" | target/release/granum_check
+{"verdict":"pass","tag":null,"path":null,"reason":"claim verified exactly by the kernel","matches_expected":null,"expected":null,"partial":false,"id":"RT-01","suite":"wildberger","kernel":"granum v0.2"}
 $ echo $?
 0
 ```
@@ -69,8 +69,8 @@ $ echo $?
 Reject (Wildberger RJ-49, a StrictOrder put into an Order slot):
 
 ```sh
-$ python3 -c "import json;print(json.dumps([e for e in json.load(open('../schema_v0.2/wildberger_suite_v0.2.json'))['entries'] if e['id']=='RJ-49'][0]))" | target/release/ul_check
-{"verdict":"reject","tag":"KindMismatch","path":"order.R","reason":"kernel rejected the claim: KindMismatch: order.R: takes an Order, got a StrictOrder","matches_expected":true,"expected":"KindMismatch[order.R: takes an Order, got a StrictOrder]","partial":false,"id":"RJ-49","suite":"wildberger","kernel":"ul_kernel v0.2"}
+$ python3 -c "import json;print(json.dumps([e for e in json.load(open('../schema_v0.2/wildberger_suite_v0.2.json'))['entries'] if e['id']=='RJ-49'][0]))" | target/release/granum_check
+{"verdict":"reject","tag":"KindMismatch","path":"order.R","reason":"kernel rejected the claim: KindMismatch: order.R: takes an Order, got a StrictOrder","matches_expected":true,"expected":"KindMismatch[order.R: takes an Order, got a StrictOrder]","partial":false,"id":"RJ-49","suite":"wildberger","kernel":"granum v0.2"}
 $ echo $?
 0
 ```

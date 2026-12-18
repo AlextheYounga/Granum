@@ -1,7 +1,7 @@
-//! Unit checks for the §4.1 closed-object rules and the UL_SPEC=0.2 extras.
-//! One #[test] so the UL_SPEC env var is switched sequentially.
+//! Unit checks for the §4.1 closed-object rules and the GRANUM_SPEC=0.2 extras.
+//! One #[test] so the GRANUM_SPEC env var is switched sequentially.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
-use ul_kernel::checker::common::*;
+use granum_kernel::checker::common::*;
 
 fn claim(s: &str) -> Result<(), String> {
     closed_objects(&parse_json(s))
@@ -93,7 +93,7 @@ fn closed_object_rules() {
     with_spec(SpecMode::V02R1, || {
     assert!(claim(r#"{"method":"process","invariant":"x"}"#).is_ok());
     assert!(claim(r#"{"vars":["R_prev"]}"#).is_err());
-    // ge/gt ruling is UL_SPEC=0.2 only: not a format-layer rule in 0.2-r1 / v0.1.1
+    // ge/gt ruling is GRANUM_SPEC=0.2 only: not a format-layer rule in 0.2-r1 / v0.1.1
     assert!(claim(r#"{"method":"compute","let":[["x","ge(3, 2)"]]}"#).is_ok());
     });
     with_spec(SpecMode::V011, || {
@@ -116,7 +116,7 @@ fn construct_kind_layers() {
     let (r, p, sx, sf) = ("construct", "construct.P", "construct.S", "strict_form.construct");
     let detail = |r: Result<(), ConstructErr>| match r {
         Err(ConstructErr::Kind(e)) => {
-            assert_eq!(e.code, ul_kernel::ErrorCode::KindMismatch);
+            assert_eq!(e.code, granum_kernel::ErrorCode::KindMismatch);
             e.detail.clone()
         }
         other => panic!("expected KindMismatch, got {other:?}"),
@@ -158,7 +158,7 @@ fn construct_kind_layers() {
 /// inside a construct or at a slot keep the bare tag and carry no A1 path.
 #[test]
 fn certificate_errors_carry_no_path() {
-    use ul_kernel::{CertDetail, ErrorCode};
+    use granum_kernel::{CertDetail, ErrorCode};
     let k = |s: &str| parse_json(s);
     let err = |r: Result<Sealed, SlotErr>| match r {
         Err(SlotErr::Kernel(e)) => e,
@@ -184,7 +184,7 @@ fn certificate_errors_carry_no_path() {
 /// A1 grammar and the reject comparison (both runners use `detail_matches`).
 #[test]
 fn construct_detail_path_compare() {
-    use ul_kernel::{CertDetail, ErrorCode, KernelError};
+    use granum_kernel::{CertDetail, ErrorCode, KernelError};
     // grammar: <path> ": " <text>, segments [A-Za-z][A-Za-z0-9_]*
     assert_eq!(a1_parse("order.R: x"), Some((vec!["order", "R"], "x")));
     assert!(a1_parse("order.R").is_none()); // no ": "
@@ -224,7 +224,7 @@ fn construct_detail_path_compare() {
         !ok("construct.perm2d: x", &ke(ErrorCode::CertificateInvalid(CertDetail::Perm), "construct.perm2d: not a permutation")),
         !ok("refl", &ke(ErrorCode::CertificateInvalid(CertDetail::Perm), "x")),
         // undetermined comparison
-        ok("undetermined", &ke(ErrorCode::EstimateAsExact(Some(ul_kernel::EstDetail::Undetermined)), "u")),
+        ok("undetermined", &ke(ErrorCode::EstimateAsExact(Some(granum_kernel::EstDetail::Undetermined)), "u")),
         !ok("undetermined", &ke(ErrorCode::EstimateAsExact(None), "u")),
         // a measure-kind KindMismatch has no A1 path
         !ok("order.R: x", &ke(ErrorCode::KindMismatch, "Axis vs Path")),

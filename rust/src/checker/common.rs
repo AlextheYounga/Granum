@@ -153,7 +153,7 @@ impl P<'_> {
                     self.i += 1;
                 }
                 // A JSON float is kept verbatim (never converted): `int()` refuses it, and
-                // the format checks reject it (factorization.c; everywhere under UL_SPEC=0.2).
+                // the format checks reject it (factorization.c; everywhere under GRANUM_SPEC=0.2).
                 J::Num(String::from_utf8(self.s[st..self.i].to_vec()).unwrap())
             }
         }
@@ -513,11 +513,11 @@ pub fn parse_expr(src: &str) -> Result<E, String> {
 
 // ----------------------------------------------------------------------------- closed objects
 
-/// Which spec the runner is pinned to: `UL_SPEC=0.1` for the frozen v0.1 run,
+/// Which spec the runner is pinned to: `GRANUM_SPEC=0.1` for the frozen v0.1 run,
 /// otherwise v0.1.1.
 /// Spec version selector for the checker.
 ///
-/// Preferred over mutating `UL_SPEC` in the process environment: safe under
+/// Preferred over mutating `GRANUM_SPEC` in the process environment: safe under
 /// `#![forbid(unsafe_code)]`, Rust 2024, and parallel test execution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpecMode {
@@ -549,7 +549,7 @@ fn active_spec() -> SpecMode {
     if let Some(m) = SPEC_OVERRIDE.with(|c| c.get()) {
         return m;
     }
-    match std::env::var("UL_SPEC").ok().as_deref() {
+    match std::env::var("GRANUM_SPEC").ok().as_deref() {
         Some("0.1") => SpecMode::V01,
         Some("0.2-r1") => SpecMode::V02R1,
         Some("0.2") => SpecMode::V02,
@@ -562,7 +562,7 @@ pub fn spec_v011() -> bool {
     active_spec() != SpecMode::V01
 }
 
-/// `UL_SPEC=0.2`: v0.1.1 plus the v0.2-only rules (closed `certificate`,
+/// `GRANUM_SPEC=0.2`: v0.1.1 plus the v0.2-only rules (closed `certificate`,
 /// required `kind`, required `expect_detail`, name lexical rule and reserved
 /// names, JSON floats are format errors everywhere).
 #[allow(dead_code)]
@@ -570,7 +570,7 @@ pub fn spec_v02() -> bool {
     matches!(active_spec(), SpecMode::V02 | SpecMode::V02R1)
 }
 
-/// `UL_SPEC=0.2` (but not `0.2-r1`): also the final v0.2 shape rulings
+/// `GRANUM_SPEC=0.2` (but not `0.2-r1`): also the final v0.2 shape rulings
 /// (order/conv_pair `construct`, reserved slot names, `order.expect`,
 /// invariant lists of inline objects, `source` objects, `step {map}`).
 /// `0.2-r1` keeps only the first-round v0.2 rules, so the v0.1.1 r2 suites can
@@ -992,7 +992,7 @@ pub fn comparison_rules(src: &str) -> Result<(), String> {
     }
 }
 
-/// Spec-owner ruling (UL_SPEC=0.2): the comparison builtins are exactly `le`,
+/// Spec-owner ruling (GRANUM_SPEC=0.2): the comparison builtins are exactly `le`,
 /// `lt`, `eq`, each with two arguments; `ge`/`gt`/`est_le` and a wrong arity are
 /// format errors, raised before anything is evaluated.
 fn no_ge_gt(j: &J, at: &str) -> Result<(), String> {
@@ -1041,7 +1041,7 @@ fn construct_expr(k: &J, at: &str) -> Result<(), String> {
     }
 }
 
-/// Final v0.2 shape rulings (UL_SPEC=0.2 only).
+/// Final v0.2 shape rulings (GRANUM_SPEC=0.2 only).
 fn v02_shapes(c: &J, m: &str) -> Result<(), String> {
     if let Some(inv) = c.get("invariant") {
         let J::Arr(items) = inv else { return Err("invariant is not of type 'array' (v0.2: always a list)".into()) };
@@ -1403,7 +1403,7 @@ pub fn is_layer_path(segs: &[&str]) -> bool {
     }
 }
 
-/// The A1 path a kernel error carries (UL_SPEC=0.2): only a KindMismatch whose
+/// The A1 path a kernel error carries (GRANUM_SPEC=0.2): only a KindMismatch whose
 /// detail parses in the A1 grammar with a `constructor_layer` path (A4.6).
 #[allow(dead_code)]
 pub fn error_path(e: &crate::KernelError) -> Option<Vec<String>> {
@@ -1415,7 +1415,7 @@ pub fn error_path(e: &crate::KernelError) -> Option<Vec<String>> {
 }
 
 /// Compare a reject's `expect_detail` with a kernel error (both runners).
-/// UL_SPEC=0.2: an `expect_detail` in the A1 grammar is compared with the
+/// GRANUM_SPEC=0.2: an `expect_detail` in the A1 grammar is compared with the
 /// KindMismatch's path, exactly and segment-wise, as written (no re-rooting;
 /// the text is never compared). Otherwise, and for every other code
 /// (CertificateInvalid, EstimateAsExact, …) and in legacy modes, the bare

@@ -11,20 +11,20 @@
 //!   Using an estimate as an exact value fails to compile (spec `EstimateAsExact`):
 //!
 //! ```compile_fail
-//! use ul_kernel::{Est, Rat};
+//! use granum_kernel::{Est, Rat};
 //! let e = Est::exact(Rat::ONE);
 //! let _ = e == Rat::ONE;            // error: no PartialEq<Rat> for Est<Rat>
 //! ```
 //!
 //! ```compile_fail
-//! use ul_kernel::{Est, Rat};
+//! use granum_kernel::{Est, Rat};
 //! let e = Est::exact(Rat::ONE);
 //! let f = e.clone();
 //! let _ = e == f;                   // error: estimates have no `=`
 //! ```
 //!
 //! ```compile_fail
-//! use ul_kernel::{Est, Rat};
+//! use granum_kernel::{Est, Rat};
 //! fn needs_exact(_: Rat) {}
 //! needs_exact(Est::exact(Rat::ONE)); // error: expected Rat, found Est<Rat>
 //! ```

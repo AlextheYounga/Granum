@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "ul_kernel"
+name = "granum_kernel"
 version = "0.1.0"

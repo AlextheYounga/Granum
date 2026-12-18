@@ -1,4 +1,4 @@
-//! Conformance runner: checks `ul_kernel` against the shared algebra suite
+//! Conformance runner: checks `granum_kernel` against the shared algebra suite
 //! (`../tests/wildberger_suite.json`, read-only).
 //!
 //! Supported methods: `compute`, `grid`, `process` (bounded numeric runs, via
@@ -1738,7 +1738,7 @@ pub fn check(c: &J) -> R<bool> {
     check_lowered(c)
 }
 
-/// UL_SPEC=0.2: order / conv_pair use the v0.2 slot forms (kind checked before
+/// GRANUM_SPEC=0.2: order / conv_pair use the v0.2 slot forms (kind checked before
 /// anything else); `process.step {map}` is lowered to the map; the rest is the
 /// v0.1.1 path.
 fn check_v02(c: &J) -> R<bool> {
@@ -1937,14 +1937,14 @@ fn check_lowered(c: &J) -> R<bool> {
 }
 
 /// Judge one suite entry exactly as `shared_suite` does (envelope, then the
-/// claim). Shared with the `ul_check` binary. Ok(true) = PASS, Ok(false) =
+/// claim). Shared with the `granum_check` binary. Ok(true) = PASS, Ok(false) =
 /// PARTIAL, Err(Unsupported) = SKIP, any other Err = FAIL.
 pub fn judge_entry(e: &J) -> R<bool> {
     common::v02_envelope(e).map_err(|m| Fail::Format(FormatError::new(m))).and_then(|()| check(e.get("check").unwrap()))
 }
 
 /// Judge one `format_tests` item exactly as `shared_suite` does. Shared with
-/// the `ul_check` binary.
+/// the `granum_check` binary.
 pub fn judge_format_test(e: &J) -> R<bool> {
     match e.get("entry") {
         // v0.2 format tests may carry a whole entry (envelope rules)

@@ -1,6 +1,6 @@
-//! Conformance test wrapper: runs `ul_kernel::checker::algebra::run_shared_suite`.
+//! Conformance test wrapper: runs `granum_kernel::checker::algebra::run_shared_suite`.
 
 #[test]
 fn shared_suite() {
-    ul_kernel::checker::algebra::run_shared_suite();
+    granum_kernel::checker::algebra::run_shared_suite();
 }

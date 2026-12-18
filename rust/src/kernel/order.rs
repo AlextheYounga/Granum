@@ -106,7 +106,7 @@ impl Order {
     /// `order(R)`: run POCert and seal.
     ///
     /// ```
-    /// use ul_kernel::{Order, Rel, ErrorCode, CertDetail};
+    /// use granum_kernel::{Order, Rel, ErrorCode, CertDetail};
     /// let mut r = Rel::identity(3);
     /// r.insert(0, 1).unwrap();
     /// r.insert(1, 2).unwrap();          // 0 ≤ 1 ≤ 2 but not 0 ≤ 2
@@ -117,7 +117,7 @@ impl Order {
     /// The fields are private, so the certificate cannot be forged:
     ///
     /// ```compile_fail
-    /// use ul_kernel::{Order, Rel};
+    /// use granum_kernel::{Order, Rel};
     /// let fake = Order { up: Rel::empty(2), down: Rel::empty(2) };
     /// ```
     pub fn order(rel: Rel) -> KResult<Order> {
@@ -287,7 +287,7 @@ pub fn conv_pair(p: &Order, s: &StrictOrder) -> KResult<()> {
 /// passing a `StrictOrder` or `Rel` where `&Order` is required does not compile:
 ///
 /// ```compile_fail
-/// use ul_kernel::{Order, Rel, StrictOrder};
+/// use granum_kernel::{Order, Rel, StrictOrder};
 /// fn needs(_: &Order) {}
 /// let s = StrictOrder::strict_order(Rel::empty(2)).unwrap();
 /// needs(&s);
