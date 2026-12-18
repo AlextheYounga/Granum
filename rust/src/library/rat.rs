@@ -1,12 +1,13 @@
-//! Exact rationals — a **library** type (room decision: `Fr[w]` is not a kernel
-//! type). A `Rat` is a pair of kernel-checked integers with the divisor-nonzero
-//! rule: division takes a [`NonZero`]`<Rat>`, and `Rat::ratio(n, 0)` is
-//! `DivisionByZero`.
+//! Exact rationals — a **library** type (`Fr[w]` is not a kernel type).
+//! A `Rat` is a pair of finite exact integers ([`BigInt`], up to 1024 bits each)
+//! with the divisor-nonzero rule: division takes a [`NonZero`]`<Rat>`, and
+//! `Rat::ratio(n, 0)` is `DivisionByZero`.
 //!
 //! A [`Rat`] is always normalized: `den > 0` and `gcd(|num|, den) = 1`, so
 //! structural equality is numeric equality. Every operation is exact; a result
-//! whose normalized numerator or denominator does not fit `i128` is a
-//! `Overflow` event (i128 backing). Division by zero is `DivisionByZero`.
+//! whose numerator or denominator exceeds the finite `BigInt` ceiling
+//! (`1024` bits) is an explicit `Overflow` event. Division by zero is
+//! `DivisionByZero`.
 //!
 //! The std operator traits (`+`, `-`, ...) are deliberately *not* implemented,
 //! because they could only signal overflow by panicking.
@@ -14,122 +15,132 @@
 use core::cmp::Ordering;
 use core::fmt;
 
-use crate::kernel::error::{err, overflow, ErrorCode, KResult};
-use crate::kernel::scalar::{IsZero, NonZero, Z};
+use crate::kernel::bigint::BigInt;
+use crate::kernel::error::{err, ErrorCode, KResult};
 use crate::kernel::estimate::EstValue;
+use crate::kernel::scalar::{IsZero, NonZero, Z};
 
 /// An exact rational number `num / den` in lowest terms with `den > 0`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rat {
-    num: i128,
-    den: i128,
-}
-
-fn gcd_u(mut a: u128, mut b: u128) -> u128 {
-    while b != 0 {
-        let r = a.checked_rem(b).unwrap_or(0); // b ≠ 0
-        a = b;
-        b = r;
-    }
-    a
-}
-
-/// gcd of the magnitudes, as a positive `i128`. Callers guarantee at least one
-/// argument lies in `1..=i128::MAX`, so the gcd fits.
-fn gcd_i(a: i128, b: i128) -> KResult<i128> {
-    i128::try_from(gcd_u(a.unsigned_abs(), b.unsigned_abs())).map_err(|_| overflow("gcd"))
-}
-
-fn widen(op: &'static str) -> crate::kernel::error::KernelError {
-    overflow(op)
+    num: BigInt,
+    den: BigInt,
 }
 
 impl Rat {
     /// Zero.
-    pub const ZERO: Rat = Rat { num: 0, den: 1 };
+    pub const ZERO: Rat = Rat { num: BigInt::ZERO, den: BigInt::ONE };
     /// One.
-    pub const ONE: Rat = Rat { num: 1, den: 1 };
+    pub const ONE: Rat = Rat { num: BigInt::ONE, den: BigInt::ONE };
+
+    /// `num / den` from [`BigInt`]s, normalized. `den = 0` is `DivisionByZero`.
+    pub fn ratio_big(num: BigInt, den: BigInt) -> KResult<Rat> {
+        if den.is_zero() {
+            return err(ErrorCode::DivisionByZero, format!("{num}/0"));
+        }
+        if num.is_zero() {
+            return Ok(Rat::ZERO);
+        }
+        let neg = num.is_neg() != den.is_neg();
+        let an = num.abs();
+        let ad = den.abs();
+        let g = BigInt::gcd(an, ad);
+        let (n, _) = an.div_rem(g)?;
+        let (d, _) = ad.div_rem(g)?;
+        Ok(Rat {
+            num: if neg { n.neg() } else { n },
+            den: d,
+        })
+    }
 
     /// `num / den`, normalized. `den = 0` is `DivisionByZero`.
     pub fn ratio(num: i128, den: i128) -> KResult<Rat> {
-        if den == 0 {
-            return err(ErrorCode::DivisionByZero, format!("{num}/0"));
-        }
-        if num == 0 {
-            return Ok(Rat::ZERO);
-        }
-        let den_in = den;
-        let (n, d) = (num.unsigned_abs(), den.unsigned_abs());
-        let g = gcd_u(n, d); // ≥ 1
-        let n = n.checked_div(g).ok_or(widen("normalize"))?;
-        let d = d.checked_div(g).ok_or(widen("normalize"))?;
-        let den = i128::try_from(d).map_err(|_| widen("normalize"))?;
-        let num = if (num < 0) != (den_in < 0) {
-            0i128.checked_sub_unsigned(n).ok_or(widen("normalize"))?
-        } else {
-            i128::try_from(n).map_err(|_| widen("normalize"))?
-        };
-        Ok(Rat { num, den })
+        Rat::ratio_big(BigInt::from_i128(num), BigInt::from_i128(den))
     }
 
-    /// The integer `n`.
-    pub fn from_int(n: i128) -> Rat {
-        Rat { num: n, den: 1 }
+    /// The integer `n` as a `Rat`.
+    pub const fn from_int(n: i128) -> Rat {
+        Rat { num: BigInt::from_i128(n), den: BigInt::ONE }
     }
 
-    /// Numerator (sign carrier).
-    pub fn num(self) -> i128 {
+    /// The finite [`BigInt`] `n` as a `Rat`.
+    pub const fn from_bigint(n: BigInt) -> Rat {
+        Rat { num: n, den: BigInt::ONE }
+    }
+
+    /// Exact numerator as a [`BigInt`] (sign carrier).
+    pub const fn num_big(self) -> BigInt {
         self.num
     }
 
-    /// Denominator (always `> 0`).
-    pub fn den(self) -> i128 {
+    /// Exact denominator as a [`BigInt`] (always `> 0`).
+    pub const fn den_big(self) -> BigInt {
         self.den
     }
 
-    /// Is this an integer?
-    pub fn is_integer(self) -> bool {
-        self.den == 1
+    /// Numerator as `i128`, if it fits.
+    pub const fn num_i128(self) -> Option<i128> {
+        self.num.to_i128()
     }
 
-    /// `-self`.
+    /// Denominator as `i128`, if it fits.
+    pub const fn den_i128(self) -> Option<i128> {
+        self.den.to_i128()
+    }
+
+    /// True iff `self > 0`.
+    pub const fn is_pos(self) -> bool {
+        self.num.is_pos()
+    }
+
+    /// True iff `self < 0`.
+    pub const fn is_neg(self) -> bool {
+        self.num.is_neg()
+    }
+
+    /// True iff `self >= 0`.
+    pub const fn is_nonneg(self) -> bool {
+        !self.num.is_neg()
+    }
+
+    /// Is this an integer?
+    pub const fn is_integer(self) -> bool {
+        self.den.is_one()
+    }
+
+    /// `-self` (total: sign-magnitude negation never overflows).
     pub fn neg(self) -> KResult<Rat> {
-        Ok(Rat { num: self.num.checked_neg().ok_or(widen("neg"))?, den: self.den })
+        Ok(Rat { num: self.num.neg(), den: self.den })
     }
 
     /// `|self|`.
     pub fn abs(self) -> KResult<Rat> {
-        if self.num < 0 {
-            self.neg()
-        } else {
-            Ok(self)
-        }
+        Ok(Rat { num: self.num.abs(), den: self.den })
     }
 
     /// `self + other`, exact.
     pub fn add(self, other: Rat) -> KResult<Rat> {
         // a/b + c/d = (a·(d/g) + c·(b/g)) / (b·(d/g)),  g = gcd(b, d)
-        let g = gcd_i(self.den, other.den)?;
-        let bg = self.den.checked_div(g).ok_or(widen("add"))?;
-        let dg = other.den.checked_div(g).ok_or(widen("add"))?;
-        let l = self.num.checked_mul(dg).ok_or(widen("add"))?;
-        let r = other.num.checked_mul(bg).ok_or(widen("add"))?;
-        let num = l.checked_add(r).ok_or(widen("add"))?;
-        let den = self.den.checked_mul(dg).ok_or(widen("add"))?;
-        Rat::ratio(num, den)
+        let g = BigInt::gcd(self.den, other.den);
+        let (bg, _) = self.den.div_rem(g)?;
+        let (dg, _) = other.den.div_rem(g)?;
+        let l = self.num.checked_mul(dg)?;
+        let r = other.num.checked_mul(bg)?;
+        let num = l.checked_add(r)?;
+        let den = self.den.checked_mul(dg)?;
+        Rat::ratio_big(num, den)
     }
 
     /// `self - other`, exact.
     pub fn sub(self, other: Rat) -> KResult<Rat> {
-        // Avoid negating other.num (which fails for i128::MIN) when possible.
-        let g = gcd_i(self.den, other.den)?;
-        let bg = self.den.checked_div(g).ok_or(widen("sub"))?;
-        let dg = other.den.checked_div(g).ok_or(widen("sub"))?;
-        let l = self.num.checked_mul(dg).ok_or(widen("sub"))?;
-        let r = other.num.checked_mul(bg).ok_or(widen("sub"))?;
-        let num = l.checked_sub(r).ok_or(widen("sub"))?;
-        let den = self.den.checked_mul(dg).ok_or(widen("sub"))?;
-        Rat::ratio(num, den)
+        let g = BigInt::gcd(self.den, other.den);
+        let (bg, _) = self.den.div_rem(g)?;
+        let (dg, _) = other.den.div_rem(g)?;
+        let l = self.num.checked_mul(dg)?;
+        let r = other.num.checked_mul(bg)?;
+        let num = l.checked_sub(r)?;
+        let den = self.den.checked_mul(dg)?;
+        Rat::ratio_big(num, den)
     }
 
     /// `self × other`, exact (cross-cancels first to delay overflow).
@@ -137,21 +148,21 @@ impl Rat {
         if self.is_zero() || other.is_zero() {
             return Ok(Rat::ZERO);
         }
-        let g1 = gcd_i(self.num, other.den)?;
-        let g2 = gcd_i(other.num, self.den)?;
-        let a = self.num.checked_div(g1).ok_or(widen("mul"))?;
-        let d = other.den.checked_div(g1).ok_or(widen("mul"))?;
-        let c = other.num.checked_div(g2).ok_or(widen("mul"))?;
-        let b = self.den.checked_div(g2).ok_or(widen("mul"))?;
-        let num = a.checked_mul(c).ok_or(widen("mul"))?;
-        let den = b.checked_mul(d).ok_or(widen("mul"))?;
-        Rat::ratio(num, den)
+        let g1 = BigInt::gcd(self.num, other.den);
+        let g2 = BigInt::gcd(other.num, self.den);
+        let (a, _) = self.num.div_rem(g1)?;
+        let (d, _) = other.den.div_rem(g1)?;
+        let (c, _) = other.num.div_rem(g2)?;
+        let (b, _) = self.den.div_rem(g2)?;
+        let num = a.checked_mul(c)?;
+        let den = b.checked_mul(d)?;
+        Rat::ratio_big(num, den)
     }
 
     /// `1 / d` for a proven-nonzero `d`.
     pub fn recip(d: &NonZero<Rat>) -> KResult<Rat> {
         let d = *d.get();
-        Rat::ratio(d.den, d.num)
+        Rat::ratio_big(d.den, d.num)
     }
 
     /// `nz?(self)`.
@@ -159,7 +170,7 @@ impl Rat {
         NonZero::new(self)
     }
 
-    /// `frac(a)`: promote a dimensionless kernel integer (grain must be `1`).
+    /// `frac(a)`: promote a dimensionless kernel integer (grain must be `1`, kind must be `None`).
     pub fn frac(a: &Z) -> KResult<Rat> {
         if !a.grain().is_one() {
             return err(ErrorCode::GrainMismatch, format!("frac of grain {}: Rat is dimensionless", a.grain()));
@@ -176,16 +187,15 @@ impl Rat {
         if self.is_zero() {
             return Ok(Rat::ZERO);
         }
-        // (a/b) / (c/d) = (a/b) · (d/c), done with cancellation and sign care.
-        let g1 = gcd_i(self.num, other.num)?;
-        let g2 = gcd_i(self.den, other.den)?;
-        let a = self.num.checked_div(g1).ok_or(widen("div"))?;
-        let c = other.num.checked_div(g1).ok_or(widen("div"))?;
-        let b = self.den.checked_div(g2).ok_or(widen("div"))?;
-        let d = other.den.checked_div(g2).ok_or(widen("div"))?;
-        let num = a.checked_mul(d).ok_or(widen("div"))?;
-        let den = b.checked_mul(c).ok_or(widen("div"))?;
-        Rat::ratio(num, den)
+        let g1 = BigInt::gcd(self.num, other.num);
+        let g2 = BigInt::gcd(self.den, other.den);
+        let (a, _) = self.num.div_rem(g1)?;
+        let (c, _) = other.num.div_rem(g1)?;
+        let (b, _) = self.den.div_rem(g2)?;
+        let (d, _) = other.den.div_rem(g2)?;
+        let num = a.checked_mul(d)?;
+        let den = b.checked_mul(c)?;
+        Rat::ratio_big(num, den)
     }
 
     /// `self²`.
@@ -196,22 +206,19 @@ impl Rat {
 
 /// Compare `a/b` with `c/d` (`b, d > 0`) exactly, without any multiplication,
 /// by comparing continued-fraction expansions. Never overflows.
-fn cmp_frac(mut a: i128, mut b: i128, mut c: i128, mut d: i128) -> Ordering {
+fn cmp_frac(mut a: BigInt, mut b: BigInt, mut c: BigInt, mut d: BigInt) -> Ordering {
     let mut flipped = false;
     loop {
-        let (Some(q1), Some(r1), Some(q2), Some(r2)) =
-            (a.checked_div_euclid(b), a.checked_rem_euclid(b), c.checked_div_euclid(d), c.checked_rem_euclid(d))
-        else {
+        let (Ok((q1, r1)), Ok((q2, r2))) = (a.div_rem_euclid(b), c.div_rem_euclid(d)) else {
             // Unreachable: b, d > 0 throughout.
             return Ordering::Equal;
         };
         let ord = match q1.cmp(&q2) {
-            Ordering::Equal => match (r1 == 0, r2 == 0) {
+            Ordering::Equal => match (r1.is_zero(), r2.is_zero()) {
                 (true, true) => Ordering::Equal,
                 (true, false) => Ordering::Less,
                 (false, true) => Ordering::Greater,
                 (false, false) => {
-                    // r1/b ? r2/d  ⇔  d/r2 ? b/r1 ; recurse on (b/r1) vs (d/r2), flipped.
                     a = b;
                     b = r1;
                     c = d;
@@ -240,7 +247,7 @@ impl PartialOrd for Rat {
 
 impl fmt::Display for Rat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.den == 1 {
+        if self.den.is_one() {
             write!(f, "{}", self.num)
         } else {
             write!(f, "{}/{}", self.num, self.den)
@@ -250,7 +257,7 @@ impl fmt::Display for Rat {
 
 impl IsZero for Rat {
     fn is_zero(&self) -> bool {
-        self.num == 0
+        self.num.is_zero()
     }
 }
 
@@ -259,7 +266,7 @@ impl EstValue for Rat {
         Ok(self <= o)
     }
     fn est_nonneg(&self) -> bool {
-        self.num >= 0
+        self.is_nonneg()
     }
 }
 
@@ -293,14 +300,14 @@ mod tests {
         assert_eq!(r(2, 4), r(1, 2));
         assert_eq!(r(-2, -4), r(1, 2));
         assert_eq!(r(2, -4), r(-1, 2));
-        assert_eq!(r(2, -4).den(), 2);
+        assert_eq!(r(2, -4).den_i128(), Some(2));
         assert_eq!(r(0, -7), Rat::ZERO);
         assert_eq!(Rat::ratio(1, 0).unwrap_err().code, ErrorCode::DivisionByZero);
         assert_eq!(r(i128::MIN, i128::MIN), Rat::ONE);
-        assert_eq!(r(i128::MIN, 2).num(), i128::MIN / 2);
-        // -1 / MIN = 1/2^127: denominator does not fit.
-        assert_eq!(Rat::ratio(-1, i128::MIN).unwrap_err().code, ErrorCode::Overflow);
-        assert_eq!(Rat::ratio(1, i128::MIN).unwrap_err().code, ErrorCode::Overflow);
+        assert_eq!(r(i128::MIN, 2).num_i128(), Some(i128::MIN / 2));
+        // Values beyond i128 now normalize exactly within 1024-bit BigInt backing.
+        assert_eq!(r(-1, i128::MIN).den_big(), BigInt::from_u128(1u128 << 127));
+        assert_eq!(r(1, i128::MIN).num_i128(), Some(-1));
     }
 
     #[test]
@@ -309,7 +316,7 @@ mod tests {
         assert_eq!(r(1, 2).sub(r(1, 3)).unwrap(), r(1, 6));
         assert_eq!(r(2, 3).mul(r(9, 4)).unwrap(), r(3, 2));
         assert_eq!(r(2, 3).div(&r(-4, 9).nz().unwrap()).unwrap(), r(-3, 2));
-        assert!(Rat::ZERO.nz().is_none()); // division by zero cannot even be written
+        assert!(Rat::ZERO.nz().is_none());
         assert_eq!(Rat::recip(&r(-3, 7).nz().unwrap()).unwrap(), r(-7, 3));
         assert_eq!(Rat::frac(&Z::lit(5).unwrap()).unwrap(), Rat::from_int(5));
         let px = crate::kernel::grain::Grain::unit("px");
@@ -318,13 +325,28 @@ mod tests {
     }
 
     #[test]
-    fn overflow_is_widen() {
+    fn overflow_at_1024_bit_ceiling_and_beyond_i128() {
         let big = Rat::from_int(i128::MAX);
-        assert_eq!(big.add(Rat::ONE).unwrap_err().code, ErrorCode::Overflow);
-        assert_eq!(big.mul(Rat::from_int(2)).unwrap_err().code, ErrorCode::Overflow);
-        assert_eq!(Rat::from_int(i128::MIN).neg().unwrap_err().code, ErrorCode::Overflow);
-        // Cross-cancellation avoids spurious overflow.
+        // Operations beyond i128 now succeed cleanly.
+        assert!(big.add(Rat::ONE).is_ok());
+        assert!(big.mul(Rat::from_int(2)).is_ok());
+        assert!(Rat::from_int(i128::MIN).neg().is_ok());
         assert_eq!(big.mul(r(1, i128::MAX)).unwrap(), Rat::ONE);
+
+        // 50! / 49! == 50, computed via exact 215-bit BigInt rationals.
+        let mut f49 = Rat::ONE;
+        for k in 2..=49 {
+            f49 = f49.mul(Rat::from_int(k)).unwrap();
+        }
+        let f50 = f49.mul(Rat::from_int(50)).unwrap();
+        assert_eq!(f50.div(&f49.nz().unwrap()).unwrap(), Rat::from_int(50));
+
+        // Exceeding the 1024-bit finite ceiling still raises explicit Overflow.
+        let mut p2 = Rat::ONE;
+        for _ in 0..1023 {
+            p2 = p2.mul(Rat::from_int(2)).unwrap();
+        }
+        assert_eq!(p2.mul(Rat::from_int(2)).unwrap_err().code, ErrorCode::Overflow);
     }
 
     #[test]
@@ -334,7 +356,6 @@ mod tests {
         assert!(r(5, 3) > r(3, 2));
         let a = r(i128::MAX - 1, i128::MAX);
         let b = r(i128::MAX - 2, i128::MAX - 1);
-        // Cross-multiplication would overflow i128; the continued-fraction compare does not.
         assert!(b < a);
         assert_eq!(a.cmp(&a), Ordering::Equal);
         assert_eq!(r(7, 1).cmp(&Rat::from_int(7)), Ordering::Equal);

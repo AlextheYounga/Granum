@@ -151,7 +151,7 @@ fn int_of(v: &CV) -> R<i128> {
     if !r.is_integer() {
         return kerr(ErrorCode::NotInGrain, format!("{r} is not an integer"));
     }
-    Ok(r.num())
+    r.num_i128().ok_or_else(|| Fail::K(KernelError::new(ErrorCode::Overflow, "int_of > i128")))
 }
 
 fn nat_of(v: &CV) -> R<usize> {
@@ -369,7 +369,7 @@ impl Ctx {
                     if !b.is_integer() {
                         return m("non-integer exponent");
                     }
-                    rpow(*a, b.num())?
+                    rpow(*a, b.num_i128().ok_or_else(|| Fail::K(KernelError::new(ErrorCode::Overflow, "exponent > i128")))?)?
                 }
                 _ => return m(format!("op {op}")),
             })),

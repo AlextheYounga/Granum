@@ -26,6 +26,7 @@ pub mod kernel;
 pub mod library;
 
 pub use format::FormatError;
+pub use kernel::bigint::BigInt;
 pub use kernel::error::{CertDetail, ErrorCode, EstDetail, KResult, KernelError};
 pub use kernel::estimate::{Bound, Est, EstCmp, RegCert, Tri};
 pub use kernel::finset::{Elem, Fin, Set};
@@ -46,6 +47,7 @@ mod source_scan {
     const SOURCES: &[(&str, &str)] = &[
         ("lib.rs", include_str!("lib.rs")),
         ("kernel/mod.rs", include_str!("kernel/mod.rs")),
+        ("kernel/bigint.rs", include_str!("kernel/bigint.rs")),
         ("kernel/error.rs", include_str!("kernel/error.rs")),
         ("kernel/estimate.rs", include_str!("kernel/estimate.rs")),
         ("kernel/finset.rs", include_str!("kernel/finset.rs")),

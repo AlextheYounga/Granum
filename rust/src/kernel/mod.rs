@@ -2,6 +2,7 @@
 //! and kind; finite sets and multisets; certified relations and orders; prime
 //! fields; kinded measures; processes; estimates.
 
+pub mod bigint;
 pub mod error;
 pub mod estimate;
 pub mod finset;

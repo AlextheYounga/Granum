@@ -460,7 +460,7 @@ pub trait Positive {
 
 impl Positive for super::rat::Rat {
     fn positive(&self) -> bool {
-        self.num() > 0
+        self.is_pos()
     }
 }
 

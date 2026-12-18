@@ -52,7 +52,7 @@ struct QW {
 
 impl IsZero for QW {
     fn is_zero(&self) -> bool {
-        self.r.num() == 0
+        self.r.is_zero()
     }
 }
 
@@ -60,11 +60,12 @@ fn chk(c: QCtx, r: Rat) -> KResult<QW> {
     if c.grain != 'Q' && !r.is_integer() {
         return Err(KernelError::new(ErrorCode::NotInGrain, format!("{r} is not an integer (grain {})", c.grain)));
     }
-    if c.grain == 'N' && r.num() < 0 {
+    if c.grain == 'N' && r.is_neg() {
         return Err(KernelError::new(ErrorCode::NotInGrain, format!("{r} is negative (grain N)")));
     }
     if let Some(l) = c.lim {
-        if r.num().unsigned_abs() > l.unsigned_abs() || r.den() > l {
+        let lim = crate::BigInt::from_u128(l.unsigned_abs());
+        if r.num_big().abs() > lim || r.den_big() > lim {
             return Err(KernelError::new(ErrorCode::Overflow, format!("{r} exceeds the domain width")));
         }
     }
@@ -136,10 +137,10 @@ impl Dom for QW {
         }
     }
     fn to_int(&self) -> Option<i128> {
-        self.r.is_integer().then(|| self.r.num())
+        self.r.is_integer().then(|| self.r.num_i128()).flatten()
     }
     fn ge0(&self) -> bool {
-        self.r.num() >= 0
+        self.r.is_nonneg()
     }
     fn to_rat(&self) -> Option<Rat> {
         Some(self.r)
@@ -754,10 +755,10 @@ impl Dom for SymQ {
     }
     fn to_int(&self) -> Option<i128> {
         let k = self.f.as_poly()?.as_constant()?;
-        k.is_integer().then(|| k.num())
+        k.is_integer().then(|| k.num_i128()).flatten()
     }
     fn ge0(&self) -> bool {
-        self.f.as_poly().and_then(mpoly::Poly::as_constant).is_some_and(|k| k.num() >= 0)
+        self.f.as_poly().and_then(mpoly::Poly::as_constant).is_some_and(|k| k.is_nonneg())
     }
 }
 
@@ -991,10 +992,10 @@ fn m_sos(c: &J) -> R<()> {
     Ok(())
 }
 
-/// i128 coefficient overflow in the symbolic engine is a v0 backing limit, not a verdict.
+/// 1024-bit BigInt coefficient overflow in the symbolic engine is a v0 backing limit, not a verdict.
 fn symbolic(r: R<()>) -> R<()> {
     match r {
-        Err(Fail::Kernel(e)) if e.code == ErrorCode::Overflow => Err(Fail::Unsupported(format!("i128 coefficient overflow in symbolic engine: {e}"))),
+        Err(Fail::Kernel(e)) if e.code == ErrorCode::Overflow => Err(Fail::Unsupported(format!("1024-bit BigInt coefficient overflow in symbolic engine: {e}"))),
         o => o,
     }
 }
