@@ -1,6 +1,6 @@
-# Granum — Finite-Grained Verification Kernel & Language
+# Granum — Discrete Mathematics Verification Kernel & Language
 
-**Granum** is a deterministic, zero-float, finite-certificate verification kernel—and evolving formal language—for **discrete, base-unit, rational mathematics**, written in zero-dependency Rust (`#![forbid(unsafe_code)]`).
+**Granum** is a deterministic, zero-float, finite-certificate verification kernel—and evolving formal language—for **discrete, explicit-grained, rational mathematics**, written in zero-dependency Rust (`#![forbid(unsafe_code)]`).
 
 Granum sits in the gap between heavyweight general-purpose proof assistants (Lean, Rocq/Coq, Isabelle) on one side and informal floating-point scientific scripts on the other.
 
