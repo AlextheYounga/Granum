@@ -25,22 +25,30 @@ cargo fmt --all -- --check
   60 lines / cognitive complexity 15 / 4 arguments, and
   `allow-unwrap-in-tests` / `allow-expect-in-tests` / `allow-panic-in-tests`
   are set — so `#[cfg(test)]` modules and integration tests need no per-file
-  `#[allow(clippy::unwrap_used)]` etc. A few test modules still allow
-  `indexing_slicing` / `arithmetic_side_effects` / cast lints, which the
-  test exemptions do not cover.
-- `Cargo.toml` `[lints.clippy]` denies the safety lints (panics, unwraps,
-  unchecked arithmetic/indexing/casts, floats) package-wide; the size lints
-  above are `warn`. Known `warn` hotspots, left as architectural follow-up
-  rather than split here: long checker dispatchers and parsers in
-  `src/checker/{algebra,common}.rs`, `bigint.rs:146`, `mpoly.rs:384`, the
-  `format_rules` tests, three `too_many_arguments` sites in `checker/`, and
+  `#[allow(clippy::unwrap_used)]` etc.
+- `Cargo.toml` `[lints.clippy]` merges the installed linter bundle at its
+  intended levels: `correctness`/`suspicious` deny, `too_many_arguments`
+  deny, `allow_attributes` deny (item-level `#[allow]` must be fixed in
+  code, not hidden), with the project's stricter denies kept for floats,
+  unchecked arithmetic/indexing, unwraps/panics, and casts. The remaining
+  `too_many_lines`/`cognitive_complexity` lints are `warn`: roughly 26
+  existing functions exceed them (long checker dispatchers/parsers in
+  `src/checker/{algebra,common}.rs`, `bigint.rs`, `mpoly.rs`, the
+  `format_rules` tests) and splitting them is architectural follow-up.
+  Other `warn` debt: `absolute_paths` (qualified `crate::` paths),
+  `map_unwrap_or`, `many_single_char_names` (single-letter spec notation),
+  `large_types_passed_by_value` (`Rat` is passed by value by design), and
   two `large_enum_variant` sites (`checker/causal.rs` `CV`; the public
   `library::growth::Dynamics` would need a breaking `Box` API change).
 - The `checker/` submodules (`common`, `algebra`, `causal`) still carry
-  module-wide `#[allow(...)]` for the denied lints: they originated as
-  conformance harnesses and are now also the `granum_check` path, so
-  tightening them means checked accessors throughout the JSON
+  module-wide inner `#![allow(...)]` for the denied lints, which
+  `allow_attributes` does not flag (it only covers item attributes): they
+  originated as conformance harnesses and are now also the `granum_check`
+  path, so removing them means checked accessors throughout the JSON
   parser/runner — tracked follow-up, not done by the lint integration.
+  (`checker/mod.rs` itself is documented and exemption-free;
+  `library/chromo.rs` keeps an inner `non_snake_case` allow for its
+  spec-named functions.)
 - `rustfmt.toml` sets `max_width = 120`; run `cargo fmt` after edits.
 
 Environment variables: `GRANUM_SPEC=0.1` switches to v0.1 rules; `GRANUM_SPEC=0.2` adds the v0.2-only format rules (see `docs/NOT_ENFORCED.md`). `WILDBERGER_SUITE` and `CAUSAL_SUITE` override the suite paths.

@@ -168,7 +168,7 @@ impl Order {
     pub fn height(&self) -> KResult<N> {
         let n = self.n();
         let mut order: Vec<usize> = (0..n).collect();
-        order.sort_by_key(|&y| self.down.row(y).map(Set::len).unwrap_or(0));
+        order.sort_by_key(|&y| self.down.row(y).map_or(0, Set::len));
         let mut h = vec![0usize; n];
         let mut best = 0usize;
         for &y in &order {
@@ -409,7 +409,6 @@ impl Order2D {
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects, clippy::cast_possible_truncation)]
 mod tests {
     use super::*;
 
@@ -481,7 +480,7 @@ mod tests {
         // Kernel orders are reflexive; a strict relation must be converted explicitly.
         let lt = Rel::from_pairs(3, &[(0, 1), (1, 2), (0, 2)]).unwrap();
         assert_eq!(Order::order(lt.clone()).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Refl));
-        let s = StrictOrder::strict_order(lt.clone()).unwrap();
+        let s = StrictOrder::strict_order(lt).unwrap();
         let o = s.to_reflexive();
         assert!(o.le(1, 1).unwrap() && o.lt(0, 2).unwrap());
         assert_eq!(o.to_strict(), s);
@@ -537,7 +536,7 @@ mod tests {
             let mut perm = || {
                 let mut v: Vec<usize> = (0..n).collect();
                 for i in (1..n).rev() {
-                    let j = (next() % (i as u64 + 1)) as usize;
+                    let j = usize::try_from(next() % (i as u64 + 1)).unwrap();
                     v.swap(i, j);
                 }
                 v

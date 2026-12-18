@@ -3,7 +3,6 @@
 //!
 //! Routing between halves is strictly semantic (§4.1): non-semantic metadata
 //! (`area`, `source`, `id`, `title`, `claim`, `notes`) is never inspected.
-#![allow(missing_docs)]
 
 pub mod algebra;
 pub mod causal;
@@ -15,15 +14,20 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use crate::{ErrorCode, EstDetail, FormatError, KernelError};
 use common::{parse_json_strict, with_spec, SpecMode, J};
 
+/// Version string emitted in every `granum_check` output line.
 pub const KERNEL_VERSION: &str = "granum v0.3.1";
 
+/// Which conformance suite a claim belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuiteHalf {
+    /// The Wildberger/algebra suite.
     Wildberger,
+    /// The causal-set suite.
     Causal,
 }
 
 impl SuiteHalf {
+    /// Stable lowercase name (`"wildberger"` / `"causal"`).
     pub fn name(self) -> &'static str {
         match self {
             SuiteHalf::Wildberger => "wildberger",
@@ -35,18 +39,28 @@ impl SuiteHalf {
 /// One line of `granum_check` output.
 #[derive(Debug, Clone)]
 pub struct Out {
+    /// Verdict (`pass`/`reject`/`undetermined`/`skip`/`format_error`/`internal_error`).
     pub verdict: &'static str,
+    /// Error-code tag for kernel rejections.
     pub tag: Option<String>,
+    /// Dotted error path inside the claim, when the kernel reports one.
     pub path: Option<String>,
+    /// Human-readable reason for the verdict.
     pub reason: String,
+    /// Whether the verdict matches the suite entry's expectation, when stated.
     pub matches_expected: Option<bool>,
+    /// The expected outcome text, when the entry states one.
     pub expected: Option<String>,
+    /// True when only part of the claim was checked.
     pub partial: bool,
+    /// Suite entry id, when present.
     pub id: Option<String>,
+    /// Suite half that judged the claim.
     pub suite: Option<SuiteHalf>,
 }
 
 impl Out {
+    /// A new output line with the given verdict and reason.
     pub fn new(verdict: &'static str, reason: impl Into<String>) -> Out {
         Out {
             verdict,
@@ -61,6 +75,7 @@ impl Out {
         }
     }
 
+    /// Process exit code for this verdict (0 judged, 2 format, 3 skip, 4 internal).
     pub fn exit_code(&self) -> i32 {
         match self.verdict {
             "format_error" => 2,
@@ -70,6 +85,7 @@ impl Out {
         }
     }
 
+    /// The one-line JSON representation printed by `granum_check`.
     pub fn line(&self) -> String {
         let me = self.matches_expected.map_or("null", |b| if b { "true" } else { "false" });
         format!(
@@ -162,7 +178,7 @@ fn alg_out(r: &algebra::R<bool>) -> Out {
 
 fn judge_algebra(e: &J) -> Out {
     if e.get("expect_format_error").is_some() {
-        let want = e.get("expect_format_error").map(J::str).unwrap_or("").to_string();
+        let want = e.get("expect_format_error").map_or("", J::str).to_string();
         let r = algebra::judge_format_test(e);
         let mut o = alg_out(&r);
         o.matches_expected = Some(matches!(&r, Err(algebra::Fail::Format(_))));
@@ -174,7 +190,7 @@ fn judge_algebra(e: &J) -> Out {
     if c.and_then(|c| c.get("method")).map(J::str) != Some("reject") {
         return alg_out(&outer);
     }
-    let want = c.and_then(|c| c.get("expect_error")).map(J::str).unwrap_or("").to_string();
+    let want = c.and_then(|c| c.get("expect_error")).map_or("", J::str).to_string();
     let detail = c.and_then(|c| c.get("expect_detail")).map(J::str);
     let mut o = match &outer {
         Err(algebra::Fail::Format(_) | algebra::Fail::Unsupported(_)) => alg_out(&outer),
@@ -208,7 +224,7 @@ fn cau_out(r: &causal::R<()>) -> Out {
 
 fn judge_causal(e: &J) -> Out {
     if e.get("expect_format_error").is_some() {
-        let want = e.get("expect_format_error").map(J::str).unwrap_or("").to_string();
+        let want = e.get("expect_format_error").map_or("", J::str).to_string();
         let r = causal::judge_format_test(e);
         let mut o = cau_out(&r);
         o.matches_expected = Some(matches!(&r, Err(causal::Fail::F(f)) if f.matches(&want)));
@@ -220,7 +236,7 @@ fn judge_causal(e: &J) -> Out {
     if c.and_then(|c| c.get("method")).map(J::str) != Some("reject") {
         return cau_out(&outer);
     }
-    let want = c.and_then(|c| c.get("expect_error")).map(J::str).unwrap_or("").to_string();
+    let want = c.and_then(|c| c.get("expect_error")).map_or("", J::str).to_string();
     let detail = c.and_then(|c| c.get("expect_detail")).map(J::str);
     let mut o = match &outer {
         Err(causal::Fail::F(_) | causal::Fail::U(_)) => cau_out(&outer),

@@ -95,7 +95,7 @@ impl Process for Primes {
         let upper = p.saturating_mul(2); // search p+1 .. 2p−1: a fold with < p iterations
         let mut q = p.saturating_add(1);
         while q < upper {
-            if u64::try_from(q).map(is_prime).unwrap_or(false) {
+            if u64::try_from(q).is_ok_and(is_prime) {
                 return match N::count(q, self.cert.w) {
                     Ok(next) => {
                         let out = N::count(q, self.cert.w.saturating_add(1)).unwrap_or_else(|_| next.clone());
@@ -110,12 +110,11 @@ impl Process for Primes {
     }
 
     fn invariant(&self, s: &N) -> bool {
-        u64::try_from(s.value()).map(is_prime).unwrap_or(false)
+        u64::try_from(s.value()).is_ok_and(is_prime)
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing)]
 mod tests {
     use super::*;
     use crate::kernel::process::run;

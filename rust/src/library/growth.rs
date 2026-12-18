@@ -217,7 +217,7 @@ impl Process for Grow {
         let m = u64::from(maximal_in(&s.pasts, stem).count_ones());
         let unrelated = (k as u64).saturating_sub(u64::from(stem.count_ones()));
         let mut t = s.clone();
-        t.prev = s.pasts.clone();
+        t.prev = s.pasts;
         t.pasts.push(stem);
         for y in members(future) {
             if let Some(p) = t.pasts.get_mut(y) {
@@ -552,7 +552,6 @@ pub fn measure(d: &Dynamics, n: usize) -> KResult<Vec<(GrowState, Rat)>> {
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing)]
 mod tests {
     use super::*;
     use crate::kernel::process::run;
@@ -588,7 +587,9 @@ mod tests {
             }
         }
         for &(a, b) in &[(0, 4), (0, 5), (1, 3), (1, 5), (2, 3), (2, 4)] {
-            mat[a][b] = true;
+            if let Some(cell) = mat.get_mut(a).and_then(|row| row.get_mut(b)) {
+                *cell = true;
+            }
         }
         let o = Order::order(crate::kernel::relation::Rel::from_matrix(&mat).unwrap()).unwrap();
         assert!(!is_2d(&o).unwrap());

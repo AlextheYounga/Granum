@@ -9,7 +9,6 @@
 //! - 3: `skip` (unsupported feature or only partially checked)
 //! - 4: `internal_error` (unexpected checker panic)
 #![forbid(unsafe_code)]
-#![allow(clippy::print_stdout)]
 
 use std::io::Read;
 

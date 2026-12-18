@@ -25,7 +25,7 @@
     missing_docs
 )]
 
-use super::common::{self, *};
+use super::common::{self, closed_objects, parse_expr, parse_json, spec_v011, spec_v02_shapes, E, J};
 
 use std::collections::BTreeMap;
 
@@ -206,16 +206,12 @@ fn pair_list(xs: &[(usize, usize)]) -> CV {
 fn need_order(v: &CV) -> R<&Order> {
     match v {
         CV::Ord(o) => Ok(o),
-        CV::Strict(s) => Err(AnyOrder::Strict(s.clone())
-            .require_order()
-            .err()
-            .map(Fail::K)
-            .unwrap_or(Fail::M("strict accepted".into()))),
-        CV::Rel(r) => Err(AnyOrder::Uncertified(r.clone())
-            .require_order()
-            .err()
-            .map(Fail::K)
-            .unwrap_or(Fail::M("rel accepted".into()))),
+        CV::Strict(s) => {
+            Err(AnyOrder::Strict(s.clone()).require_order().err().map_or(Fail::M("strict accepted".into()), Fail::K))
+        }
+        CV::Rel(r) => {
+            Err(AnyOrder::Uncertified(r.clone()).require_order().err().map_or(Fail::M("rel accepted".into()), Fail::K))
+        }
         o => kerr(ErrorCode::UncertifiedOrder, format!("{} is not an Order", show(o))),
     }
 }
@@ -1007,7 +1003,7 @@ fn check_expect(cx: &Ctx, c: &J) -> R<()> {
 fn m_compute(c: &J) -> R<()> {
     let mut q_lim = None;
     if let Some(d) = c.get("domain") {
-        let g = d.get("grain").map(J::str).unwrap_or("Q");
+        let g = d.get("grain").map_or("Q", J::str);
         if g != "Q" {
             return Err(Fail::U(format!("causal evaluator only supports Q, not domain {}", jshow(d))));
         }
@@ -1327,7 +1323,7 @@ fn m_process(c: &J) -> R<()> {
                     format!("step loop {:?} has no declared bound", step.get("loop").map(J::str)),
                 );
             }
-            step.get("rule").map(J::str).unwrap_or("")
+            step.get("rule").map_or("", J::str)
         }
         _ => "",
     };
@@ -1707,7 +1703,7 @@ fn m_process(c: &J) -> R<()> {
                 let mut v = Vec::new();
                 for k in 0..=kmax {
                     for s in growth::natural_causets(k)? {
-                        v.push(GrowState::from_pasts(s.pasts.clone()));
+                        v.push(GrowState::from_pasts(s.pasts));
                     }
                 }
                 v
@@ -1874,7 +1870,7 @@ fn legacy_live(c: &J, lv: &J, cap: usize, inv: GrowInvariants) -> R<()> {
     let mut checked = 0i128;
     for k in 0..=kmax {
         for s in growth::natural_causets(k)? {
-            let pol = Policy { g: Grow { cap, inv: p.g.inv, start: GrowState::from_pasts(s.pasts.clone()) } };
+            let pol = Policy { g: Grow { cap, inv: p.g.inv, start: GrowState::from_pasts(s.pasts) } };
             let steps = vec![(); bound.unwrap_or(0) as usize];
             bounded_live(&pol, bound, &steps, |t: &GrowState, e| {
                 matches!(e, Emit::Out(_)) && t.pasts.last().is_some_and(|last| *last == (1u64 << (t.k() - 1)) - 1)
@@ -1917,7 +1913,7 @@ pub fn check(c: &J) -> R<()> {
     if spec_v011() {
         closed_objects(c).map_err(|e| Fail::F(crate::FormatError::new(e)))?;
     }
-    match c.get("method").map(J::str).unwrap_or("") {
+    match c.get("method").map_or("", J::str) {
         "compute" => m_compute(c),
         "order" => m_order(c),
         "identity" => m_identity(c),
@@ -2066,7 +2062,7 @@ pub fn run_causal_set_suite() {
     let mut ft_ok = 0;
     for e in fts {
         let id = e.get("id").unwrap().str();
-        let want = e.get("expect_format_error").map(J::str).unwrap_or("");
+        let want = e.get("expect_format_error").map_or("", J::str);
         match judge_format_test(e) {
             Err(Fail::F(f)) if f.matches(want) => {
                 ft_ok += 1;
@@ -2109,7 +2105,7 @@ pub fn run_stem_count_up_to_four() {
     let mut total = 0usize;
     for k in 0..=4 {
         for s in growth::natural_causets(k).unwrap() {
-            total += growth::stems(&GrowState::from_pasts(s.pasts.clone())).len();
+            total += growth::stems(&GrowState::from_pasts(s.pasts)).len();
         }
     }
     assert_eq!(total, 407);

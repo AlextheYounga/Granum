@@ -122,7 +122,7 @@ fn construct_kind_layers() {
     let detail = |r: Result<(), ConstructErr>| match r {
         Err(ConstructErr::Kind(e)) => {
             assert_eq!(e.code, granum_kernel::ErrorCode::KindMismatch);
-            e.detail.clone()
+            e.detail
         }
         other => panic!("expected KindMismatch, got {other:?}"),
     };

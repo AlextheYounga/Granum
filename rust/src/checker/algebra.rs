@@ -31,7 +31,7 @@ use crate::kernel::scalar::IsZero;
 use crate::library::{chromo, mpoly, poly};
 use crate::{run, Emit, ErrorCode, ExactField, Field, FormatError, Fp, KernelError, NonZero, Process, Rat};
 
-use super::common::{self, *};
+use super::common::{self, closed_objects, parse_expr, parse_json, spec_v011, spec_v02_shapes, COMPARISONS, E, J};
 
 // ----------------------------------------------------------------------------- domains
 
@@ -1481,13 +1481,14 @@ fn names_in(e: &E, out: &mut Vec<String>) {
 /// top-level comparison yields a three-valued result; an Est or an
 /// Undetermined used anywhere else is `EstimateAsExact` (`[undetermined]` for
 /// the latter).
-fn run_lets_v02<F: Dom>(
-    c: &F::Ctx,
-    lets: &J,
-    env: &mut BTreeMap<String, V<F>>,
-    ests: &BTreeMap<String, crate::Est<Rat>>,
-    tris: &mut BTreeMap<String, crate::Tri>,
-) -> R<()> {
+/// Est inputs and comparison results accumulated while running v0.2 `let`s.
+struct EstLets<'a> {
+    ests: &'a BTreeMap<String, crate::Est<Rat>>,
+    tris: &'a mut BTreeMap<String, crate::Tri>,
+}
+
+fn run_lets_v02<F: Dom>(c: &F::Ctx, lets: &J, env: &mut BTreeMap<String, V<F>>, state: EstLets<'_>) -> R<()> {
+    let EstLets { ests, tris } = state;
     use crate::library::estcmp::{self, Span};
     for l in lets.arr() {
         let pair = l.arr();
@@ -1604,7 +1605,7 @@ fn compute<F: Dom>(ctx: &F::Ctx, c: &J) -> R<()> {
         }
     }
     if spec_v02_shapes() {
-        run_lets_v02(ctx, c.get("let").unwrap_or(&J::Null), &mut env, &ests, &mut tris)?;
+        run_lets_v02(ctx, c.get("let").unwrap_or(&J::Null), &mut env, EstLets { ests: &ests, tris: &mut tris })?;
         for (k, v) in c.get("expect").map(J::obj).unwrap_or(&[]) {
             if let Some(t) = tris.get(k) {
                 // Undetermined never satisfies a claim: EstimateAsExact[undetermined]
@@ -2057,7 +2058,7 @@ fn proc_exhaustive<F: Dom>(ctx: &F::Ctx, c: &J, ex: &J) -> R<()> {
             continue;
         }
         sat += 1;
-        let (t, e) = p.step(s.clone(), &vec![]);
+        let (t, e) = p.step(s, &vec![]);
         if !matches!(e, Emit::Out(_)) || !holds(&t)? {
             let mut k =
                 KernelError::new(ErrorCode::InvariantFails, format!("successor of {pt:?} leaves the invariant"));
@@ -2152,15 +2153,16 @@ fn proc_live<F: Dom>(ctx: &F::Ctx, c: &J, lv: &J) -> R<()> {
         Ok(true)
     };
     // depth-first search; `all` = every path, else some path, reaches the target
-    fn search<F: Dom>(
-        p: &GProc<'_, F>,
-        s: &[F],
-        s0: &[F],
-        d: usize,
+    struct SearchCtx<'a, 'b, F: Dom> {
+        p: &'b GProc<'a, F>,
+        s0: &'b [F],
         all: bool,
-        alphabet: &[Vec<F>],
-        at: &dyn Fn(&[F], &[F]) -> R<bool>,
-    ) -> R<bool> {
+        alphabet: &'b [Vec<F>],
+        at: &'b dyn Fn(&[F], &[F]) -> R<bool>,
+    }
+    fn search<F: Dom>(ctx: &SearchCtx<'_, '_, F>, s: &[F], d: usize) -> R<bool> {
+        let SearchCtx { p, s0, all, alphabet, at } = ctx;
+        let (p, s0, alphabet, at, all) = (*p, *s0, *alphabet, *at, *all);
         if d == 0 {
             return Ok(false);
         }
@@ -2180,7 +2182,7 @@ fn proc_live<F: Dom>(ctx: &F::Ctx, c: &J, lv: &J) -> R<()> {
                     .unwrap_or_else(|| KernelError::new(ErrorCode::NonTotal, "halt"))
                     .into());
             }
-            let good = at(&t, s0)? || search(p, &t, s0, d - 1, all, alphabet, at)?;
+            let good = at(&t, s0)? || search(ctx, &t, d - 1)?;
             if all && !good {
                 return Ok(false);
             }
@@ -2203,7 +2205,8 @@ fn proc_live<F: Dom>(ctx: &F::Ctx, c: &J, lv: &J) -> R<()> {
             continue;
         }
         n_starts += 1;
-        let reached = search(&p, &s0, &s0, within, mode.unwrap_or(true), &alphabet, &at_target)?;
+        let sctx = SearchCtx { p: &p, s0: &s0, all: mode.unwrap_or(true), alphabet: &alphabet, at: &at_target };
+        let reached = search(&sctx, &s0, within)?;
         if !reached {
             let mut k = KernelError::new(
                 ErrorCode::LivenessFails,
@@ -2283,7 +2286,7 @@ fn m_order(c: &J) -> R<()> {
 /// Fields this runner does not implement. An entry using one is SKIP, never a
 /// silent pass (ignoring a field could accept what the suite rejects).
 fn unsupported_fields(c: &J) -> Option<String> {
-    let m = c.get("method").map(J::str).unwrap_or("");
+    let m = c.get("method").map_or("", J::str);
     let d = c.get("domain").or_else(|| c.get("run").and_then(|r| r.get("domain")));
     if let Some(d) = d {
         let grain = d.get("grain").map(J::str).unwrap_or("Q");
@@ -2346,7 +2349,7 @@ pub fn check(c: &J) -> R<bool> {
 /// anything else); `process.step {map}` is lowered to the map; the rest is the
 /// v0.1.1 path.
 fn check_v02(c: &J) -> R<bool> {
-    match c.get("method").map(J::str).unwrap_or("") {
+    match c.get("method").map_or("", J::str) {
         "order" => m_order_v02(c).map(|()| true),
         "conv_pair" => m_conv_pair_v02(c).map(|()| true),
         "process" => match c.get("step").and_then(|st| st.get("map")) {
@@ -2496,7 +2499,7 @@ fn check_lowered(c: &J) -> R<bool> {
     if let Some(why) = unsupported_fields(c) {
         return Err(Fail::Unsupported(why));
     }
-    match c.get("method").map(J::str).unwrap_or("") {
+    match c.get("method").map_or("", J::str) {
         "compute" => m_compute(c).map(|_| true),
         "grid" => m_grid(c).map(|_| true),
         "order" => m_order(c).map(|_| true),
@@ -2676,7 +2679,7 @@ pub fn run_shared_suite() {
     let mut ft_text: Vec<String> = Vec::new();
     for e in fts {
         let id = e.get("id").unwrap().str();
-        let want = e.get("expect_format_error").map(J::str).unwrap_or("");
+        let want = e.get("expect_format_error").map_or("", J::str);
         let res = judge_format_test(e);
         match res {
             Err(Fail::Format(f)) if spec_v02_shapes() && !f.matches(want) => {

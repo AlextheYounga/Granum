@@ -110,13 +110,12 @@ mod source_scan {
     fn source_list_is_complete() {
         // Guard against adding a module without scanning it.
         let n = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/kernel"))
-            .map(|d| d.count())
-            .unwrap_or(0)
+            .map_or(0, |d| d.count())
             .saturating_add(
-                std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/library")).map(|d| d.count()).unwrap_or(0),
+                std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/library")).map_or(0, |d| d.count()),
             )
             .saturating_add(
-                std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/checker")).map(|d| d.count()).unwrap_or(0),
+                std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/checker")).map_or(0, |d| d.count()),
             );
         assert_eq!(n.saturating_add(2), SOURCES.len());
     }
