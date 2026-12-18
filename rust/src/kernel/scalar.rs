@@ -177,7 +177,7 @@ impl Z {
 
     /// Tag with a measure kind. Crate-internal: only kernel measure operations
     /// (`axis`, `path`, `Q_b`, ...) introduce kinds.
-    pub(crate) fn with_kind(mut self, kind: Kind) -> Z {
+    pub fn with_kind(mut self, kind: Kind) -> Z {
         self.kind = kind;
         self
     }

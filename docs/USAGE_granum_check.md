@@ -68,11 +68,11 @@ $ echo $?
 0
 ```
 
-Reject (Wildberger RJ-49, a StrictOrder put into an Order slot):
+Reject (Wildberger `RJ-18`, Blue quadrance plus red quadrance is a KindMismatch):
 
 ```sh
-$ python3 -c "import json;print(json.dumps([e for e in json.load(open('../tests/wildberger_suite.json'))['entries'] if e['id']=='RJ-49'][0]))" | target/release/granum_check
-{"verdict":"reject","tag":"KindMismatch","path":"order.R","reason":"kernel rejected the claim: KindMismatch: order.R: takes an Order, got a StrictOrder","matches_expected":true,"expected":"KindMismatch[order.R: takes an Order, got a StrictOrder]","partial":false,"id":"RJ-49","suite":"wildberger","kernel":"granum v0.2"}
+$ python3 -c "import json;print(json.dumps([e for e in json.load(open('../tests/wildberger_suite.json'))['entries'] if e['id']=='RJ-18'][0]))" | target/release/granum_check
+{"verdict":"reject","tag":"KindMismatch","path":null,"reason":"kernel rejected the claim: KindMismatch: add: kind QuadB vs QuadR","matches_expected":true,"expected":"KindMismatch","partial":false,"id":"RJ-18","suite":"wildberger","kernel":"granum v0.2"}
 $ echo $?
 0
 ```

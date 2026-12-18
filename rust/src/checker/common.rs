@@ -881,6 +881,13 @@ fn no_floats(j: &J, at: &str) -> Result<(), String> {
 fn v02_claim(c: &J) -> Result<(), String> {
     let m = c.get("method").map_or("", J::str);
     no_floats(c, m)?;
+    if m == "compute"
+        && c.get("expect").is_none()
+        && c.get("expect_exact").is_none()
+        && c.get("expect_est").is_none()
+    {
+        return Err("compute (v0.2) requires at least one expectation ('expect', 'expect_exact', or 'expect_est')".into());
+    }
     if let Some(cert) = c.get("certificate") {
         let allowed: &[&str] = match m {
             "identity" | "compute" => &["factorization"],
@@ -1308,8 +1315,26 @@ pub enum Sealed {
     Strict(crate::StrictOrder),
 }
 
-fn bit_matrix(m: &J) -> crate::KResult<crate::Rel> {
-    crate::Rel::from_matrix(&m.arr().iter().map(|r| r.arr().iter().map(|x| x.int() == Some(1)).collect()).collect::<Vec<_>>())
+fn bit_matrix(m: &J) -> Result<crate::Rel, SlotErr> {
+    let J::Arr(rows) = m else {
+        return Err(SlotErr::Format("relation matrix must be a 2D array of 0/1 integers".into()));
+    };
+    let mut mat = Vec::with_capacity(rows.len());
+    for r in rows {
+        let J::Arr(cells) = r else {
+            return Err(SlotErr::Format("relation matrix row must be an array of 0/1 integers".into()));
+        };
+        let mut row = Vec::with_capacity(cells.len());
+        for x in cells {
+            match x.int() {
+                Some(0) => row.push(false),
+                Some(1) => row.push(true),
+                _ => return Err(SlotErr::Format(format!("relation matrix cell must be 0 or 1, got {x:?}"))),
+            }
+        }
+        mat.push(row);
+    }
+    Ok(crate::Rel::from_matrix(&mat)?)
 }
 
 /// Fill a v0.2 slot (`slot` = its A1 path, e.g. `order.R`) from its literal bit

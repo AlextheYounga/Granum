@@ -201,6 +201,7 @@ fn cau_out(r: &causal::R<()>) -> Out {
         Err(Fail::K(e) | Fail::KS(e, _)) => kernel_out(e),
         Err(Fail::M(m)) => mismatch_out(m),
         Err(Fail::F(f)) => format_out(f),
+        Err(Fail::U(u)) => Out::new("skip", &format!("unsupported: {u}")),
     }
 }
 

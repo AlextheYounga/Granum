@@ -59,7 +59,7 @@ fn closed_object_rules() {
     assert!(claim(r#"{"method":"order"}"#).is_err());
     assert!(claim(r#"{"method":"order","construct":{"flip":{}}}"#).is_err());
     assert!(claim(r#"{"method":"order","R":[[1]],"let":[["R","1"]]}"#).is_err());
-    assert!(claim(r#"{"method":"compute","let":[["R","1"],["P","2"],["S","3"]]}"#).is_ok());
+    assert!(claim(r#"{"method":"compute","let":[["R","1"],["P","2"],["S","3"]],"expect":{"R":1}}"#).is_ok());
     assert!(claim(r#"{"method":"conv_pair","P":[[1]],"let":[["S","1"]]}"#).is_err());
     assert!(claim(r#"{"method":"order","R":[[1]],"expect":{"tests":2,"height":1,"R":[[1]]}}"#).is_ok());
     assert!(claim(r#"{"method":"order","R":[[1]],"expect":{"w":1}}"#).is_err());
@@ -87,14 +87,14 @@ fn closed_object_rules() {
     assert!(cmpc("estimator(BERN, r)").is_ok());
     // nested claims and other expression fields are scanned too; free-text detail is not
     assert!(claim(r#"{"method":"all","checks":[{"method":"compute","let":[["y","gt(1, 0)"]]}]}"#).is_err());
-    assert!(claim(r#"{"method":"reject","expect_error":"KindMismatch","expect_detail":"order.R: ge(x) text","inner":{"method":"compute"}}"#).is_ok());
+    assert!(claim(r#"{"method":"reject","expect_error":"KindMismatch","expect_detail":"order.R: ge(x) text","inner":{"method":"compute","expect":{"x":1}}}"#).is_ok());
     // 0.2-r1: first-round rules only (no shape rulings)
     });
     with_spec(SpecMode::V02R1, || {
     assert!(claim(r#"{"method":"process","invariant":"x"}"#).is_ok());
     assert!(claim(r#"{"vars":["R_prev"]}"#).is_err());
     // ge/gt ruling is GRANUM_SPEC=0.2 only: not a format-layer rule in 0.2-r1 / v0.1.1
-    assert!(claim(r#"{"method":"compute","let":[["x","ge(3, 2)"]]}"#).is_ok());
+    assert!(claim(r#"{"method":"compute","let":[["x","ge(3, 2)"]],"expect":{"x":true}}"#).is_ok());
     });
     with_spec(SpecMode::V011, || {
         assert!(claim(r#"{"method":"compute","let":[["x","gt(3, 2)"]]}"#).is_ok());

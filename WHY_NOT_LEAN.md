@@ -1,6 +1,6 @@
 # Why Granum Is Not Built on Lean 4
 
-> **Short version:** Lean 4 is a remarkable piece of engineering—and its C++ kernel is cleaner than many critics realize. Even with zero classical axioms loaded, however, Lean's trusted kernel bakes in completed infinite function spaces, infinitary inductive types (stronger than ZFC), an impredicative proof-irrelevant `Prop` universe, and non-canonical abstract quotients. Stripping those out via a fork breaks Lean's elaborator, tactics, standard library, and `Mathlib`, leaving you maintaining a complex C++ codebase built for the wrong logic with none of its ecosystem benefits. If your foundational goal is discrete, explicit-grain, finite mathematics enforced *by construction*, building a dedicated kernel is the cleaner path.
+> **Short version:** Lean 4 is a remarkable piece of engineering—and its C++ kernel is cleaner than many critics realize. Even with zero classical axioms loaded, however, Lean's trusted kernel bakes in completed infinite function spaces, infinitary inductive types, an impredicative proof-irrelevant `Prop` universe, and non-canonical abstract quotients. Stripping those out via a fork breaks Lean's elaborator, tactics, standard library, and `Mathlib`, leaving you maintaining a complex C++ codebase built for the wrong logic with none of its ecosystem benefits. If your foundational goal is discrete, explicit-grain, finite mathematics enforced *by construction*, building a dedicated kernel is the cleaner path.
 
 ---
 
@@ -54,7 +54,7 @@ Lean does not crash or prove `0 = 1` because **syntactic consistency is far weak
 The friction between Lean 4 and Granum does not live only in `Mathlib` or Lean's optional classical axioms. Four commitments baked directly into Lean's C++ kernel conflict with a discrete, explicit-grain foundation:
 
 ### 1. Infinitary Inductives, Completed Function Spaces & Unbounded Universes
-Even with zero external axioms, `inductive.cpp` (`check_positivity`) accepts constructors whose arguments are entire infinite functions—such as `lim : (Nat → T) → T`—and automatically synthesizes transfinite induction principles over them. Together with primitive infinite function spaces (`Nat → Nat`) and an unbounded cumulative universe hierarchy (`level.cpp`), this gives the bare kernel proof-theoretic strength exceeding ZFC (matching ZFC plus infinitely many inaccessible cardinals). Lean's 128 MB `LEAN_NAT_MAX_SIZE` cap is an engineering denial-of-service guard, not a mathematical bound.
+Even with zero external axioms, `inductive.cpp` (`check_positivity`) accepts constructors whose arguments are entire infinite functions—such as `lim : (Nat → T) → T`—and automatically synthesizes transfinite induction principles over them. Together with primitive infinite function spaces (`Nat → Nat`) and an unbounded non-cumulative universe hierarchy (`level.cpp`), this commits the core logic to infinitary type theory—and with Lean's standard axioms (`propext`, `Quot.sound`, `Classical.choice`), its proof-theoretic strength exceeds ZFC (matching ZFC plus infinitely many inaccessible cardinals). Lean's 128 MB `LEAN_NAT_MAX_SIZE` cap is an engineering denial-of-service guard, not a mathematical bound.
 
 ### 2. Impredicative `Prop` and Proof Irrelevance
 Lean avoids Russell's paradox in `Type` by stratifying types into universe levels (`Type 0`, `Type 1`, `Type 2`, ...), where quantifying over a level lifts the result up a level. `Prop` (`Sort 0`) deliberately breaks that stratification via `mk_imax(u, 0) = 0` (`type_checker.cpp`): a proposition quantifying over *all* propositions—or *all* types in an arbitrary universe—collapses back into `Prop`, treating an unbounded collection as a completed totality that already contains the proposition being defined. Alongside this, `is_def_eq_proof_irrel` makes any two proofs of the same `Prop` definitionally identical.
@@ -90,16 +90,16 @@ Studying these systems—especially how ACL2 handles quantifier-free induction a
 
 ## 6. The Better Path: Target Architecture vs. Current Prototype
 
-Reading Lean's kernel highlights a clear structural lesson: most of its ~8,400 lines exist to manage the infinitary apparatus Granum deliberately leaves behind—the cumulative universe hierarchy, impredicative elimination, strict positivity for infinitary inductives, quotient reduction, and complex definitional-equality heuristics.
+Reading Lean's kernel highlights a clear structural lesson: most of its ~8,400 lines exist to manage the infinitary apparatus Granum deliberately leaves behind—the universe hierarchy, impredicative elimination, strict positivity for infinitary inductives, quotient reduction, and complex definitional-equality heuristics.
 
 Drop that apparatus and build directly around finite types, declared grains and widths, measure kinds, quantifier-free finitary algebra, native exact integers/rationals/bit-matrices, and explicit finite certificates, and the **target architecture** is a compact, uniform trusted kernel (under ~3,000 lines) that is faithful to the mathematics by construction.
 
 We want to be completely transparent about where the current `v0.2` prototype stands relative to that target:
 
-- **Core kernel primitives (`rust/src/kernel/`):** `3,775` lines of zero-dependency, `#![forbid(unsafe_code)]`, float-free Rust (including our stack-allocated 1024-bit finite `BigInt`).
+- **Core kernel primitives (`rust/src/kernel/`):** `3,798` lines of zero-dependency, `#![forbid(unsafe_code)]`, float-free Rust (including our stack-allocated 1024-bit finite `BigInt`).
 - **Exact math & certificate library (`rust/src/library/`):** `3,480` lines (`Rat`, multivariate polynomials & SOS checking, chromogeometry, finite orders, causal-set growth, `Est` registry & comparisons).
-- **Unified JSON claim checker & CLI (`rust/src/checker/` + CLI):** `6,039` lines.
-- **Full end-to-end `granum_check` TCB today:** **`13,294` lines.**
+- **Unified JSON claim checker & CLI (`rust/src/checker/` + CLI):** `6,216` lines.
+- **Full end-to-end `granum_check` TCB today:** **`13,494` lines.**
 
 Right now, `granum_check` is a closed-menu certificate checker whose end-to-end TCB is larger than Lean's C++ kernel because domains like causal sets, chromogeometry, and `Est` comparisons are implemented as Rust modules rather than user-defined Granum libraries. Moving toward the smaller, uniform target kernel requires implementing the static elaborator for Granum's `fold`-only total core language (`KERNEL_SPEC_v0.1.1.md` §2.5) and quantifier-free induction (§10 Q3), so those domains move *above* the trusted kernel as ordinary library code.
 

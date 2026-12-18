@@ -269,6 +269,29 @@ impl BigInt {
         b
     }
 
+    /// Largest unsigned value of width `w`: `2^w - 1`, for `1 <= w <= MAX_BITS`.
+    pub fn unsigned_limit(w: u32) -> KResult<BigInt> {
+        if w == 0 {
+            return Err(crate::kernel::error::KernelError::new(ErrorCode::WidthMismatch, "width must be >= 1"));
+        }
+        if usize::try_from(w).map_or(true, |wu| wu > MAX_BITS) {
+            return Err(crate::kernel::error::KernelError::new(
+                ErrorCode::Overflow,
+                format!("width {w} exceeds {MAX_BITS}-bit kernel limit"),
+            ));
+        }
+        let mut limbs = [0u64; MAX_LIMBS];
+        let full = usize::try_from(w / 64).unwrap_or(MAX_LIMBS);
+        let rem = w % 64;
+        for limb in limbs.iter_mut().take(full) {
+            *limb = u64::MAX;
+        }
+        if rem > 0 {
+            set_limb(&mut limbs, full, 1u64.wrapping_shl(rem).wrapping_sub(1));
+        }
+        Ok(from_parts(false, limbs))
+    }
+
     /// Largest signed value of width `w`: `2^(w - 1) - 1`, for `1 <= w <= MAX_BITS`.
     pub fn signed_limit(w: u32) -> KResult<BigInt> {
         if w == 0 {

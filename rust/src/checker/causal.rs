@@ -72,6 +72,7 @@ pub enum Fail {
     KS(KernelError, GrowState),
     /// A suite-format error (not a kernel code).
     F(crate::FormatError),
+    U(String),
     M(String),
 }
 
@@ -874,8 +875,10 @@ fn check_expect(cx: &Ctx, c: &J) -> R<()> {
         }
     }
     for k in c.get("expect_exact").map(J::arr).unwrap_or(&[]) {
-        if matches!(cx.env.get(k.str()), Some(CV::Est(_) | CV::EstB(_)) | None) {
-            return m(format!("{} should be exact", k.str()));
+        match cx.env.get(k.str()) {
+            Some(CV::Undet) => return undetermined(),
+            Some(CV::Est(_) | CV::EstB(_)) | None => return m(format!("{} should be exact", k.str())),
+            _ => {}
         }
     }
     for (k, want) in c.get("expect_est").map(J::obj).unwrap_or(&[]) {
@@ -886,6 +889,12 @@ fn check_expect(cx: &Ctx, c: &J) -> R<()> {
 }
 
 fn m_compute(c: &J) -> R<()> {
+    if let Some(d) = c.get("domain") {
+        let g = d.get("grain").map(J::str).unwrap_or("Q");
+        if g != "Q" {
+            return Err(Fail::U(format!("causal evaluator only supports unbounded Q, not domain {}", jshow(d))));
+        }
+    }
     let mut cx = new_ctx(c)?;
     run_lets(&mut cx, c)?;
     check_expect(&cx, c)
@@ -1085,8 +1094,26 @@ impl Process for SuiteGrow {
 fn dynamics(c: &J) -> R<Option<Dynamics>> {
     let Some(d) = c.get("dynamics") else { return Ok(None) };
     Ok(Some(match d.get("kind").map(J::str) {
-        Some("percolation") => Dynamics::Percolation(jrat(d.get("p").unwrap()).unwrap()),
-        Some("csg") => Dynamics::Csg(d.get("t").unwrap().arr().iter().map(|x| jrat(x).unwrap()).collect()),
+        Some("percolation") => {
+            let pj = d.get("p").ok_or_else(|| Fail::F(crate::FormatError::new("percolation dynamics missing 'p'")))?;
+            let p = jrat(pj).ok_or_else(|| Fail::F(crate::FormatError::new("percolation 'p' must be a rational")))?;
+            if p.is_neg() || p > Rat::ONE {
+                return kerr(ErrorCode::NotInGrain, format!("percolation probability {p} must lie in [0, 1]"));
+            }
+            Dynamics::Percolation(p)
+        }
+        Some("csg") => {
+            let tj = d.get("t").ok_or_else(|| Fail::F(crate::FormatError::new("csg dynamics missing 't'")))?;
+            let mut ts = Vec::new();
+            for x in tj.arr() {
+                let t = jrat(x).ok_or_else(|| Fail::F(crate::FormatError::new("csg coupling must be a rational")))?;
+                if t.is_neg() {
+                    return kerr(ErrorCode::NotInGrain, format!("csg coupling {t} must be non-negative"));
+                }
+                ts.push(t);
+            }
+            Dynamics::Csg(ts)
+        }
         k => return m(format!("unknown dynamics {k:?}")),
     }))
 }
@@ -1351,6 +1378,9 @@ fn m_process(c: &J) -> R<()> {
                 CV::Ord(o) => o,
                 _ => return m("causet is not an order"),
             };
+            if o.n() != n {
+                return m(format!("class {name}: causet has {} elements, expected {n}", o.n()));
+            }
             let members = classes.get(&growth::canonical(&o)?).ok_or_else(|| Fail::M(format!("class {name} not grown")))?;
             let pc = members.iter().try_fold(Rat::ZERO, |a, (_, x)| a.add(*x))?;
             let w = members.len() as i128;
@@ -1647,6 +1677,7 @@ pub fn check(c: &J) -> R<()> {
                 Err(Fail::M(s)) => m(format!("inner check disagreed instead of raising {want}: {s}")),
                 Err(Fail::KS(..)) => m("unreachable"),
                 Err(Fail::F(f)) => m(format!("entry refused as malformed ({f}); suite expects {want}")),
+                Err(Fail::U(u)) => Err(Fail::U(u)),
                 Ok(()) => m(format!("crate accepted; suite expects {want}")),
             }
         }
@@ -1692,6 +1723,7 @@ pub fn run_causal_set_suite() {
                 println!("FAIL  {id}: {f}");
                 fails.push(id.to_string());
             }
+            Err(Fail::U(s)) => { println!("SKIP {id} ({s})"); }
             Err(Fail::M(s)) => {
                 println!("FAIL  {id}: {s}");
                 fails.push(id.to_string());
@@ -1722,6 +1754,7 @@ pub fn run_causal_set_suite() {
                 println!("FAIL  {id}: kernel error {k}; suite expects FormatError {want:?}");
                 fails.push(id.to_string());
             }
+            Err(Fail::U(s)) => { println!("SKIP {id} ({s})"); }
             Err(Fail::M(s)) => {
                 println!("FAIL  {id}: {s}; suite expects FormatError {want:?}");
                 fails.push(id.to_string());

@@ -99,10 +99,10 @@ It helps to separate **implementation language** from **object language**: Rust 
 
 We measure the full end-to-end TCB of `granum_check`—not just the lowest-level data types:
 
-- **Core kernel primitives (`rust/src/kernel/`):** `3,775` lines (including the zero-dependency 1024-bit `BigInt` module)
+- **Core kernel primitives (`rust/src/kernel/`):** `3,798` lines (including the zero-dependency 1024-bit `BigInt` module)
 - **Exact math & certificate library (`rust/src/library/`):** `3,480` lines (`Rat`, `mpoly`, `chromo`, `orders`, `estcmp`, `estreg`, `growth`, `zmod`, `primes`)
-- **JSON claim checker, semantic router & CLI (`rust/src/checker/`, `format.rs`, `lib.rs`, `granum_check.rs`):** `6,039` lines
-- **Total end-to-end `granum_check` TCB:** **`13,294` lines** of zero-dependency, `#![forbid(unsafe_code)]`, float-free Rust.
+- **JSON claim checker, semantic router & CLI (`rust/src/checker/`, `format.rs`, `lib.rs`, `granum_check.rs`):** `6,216` lines
+- **Total end-to-end `granum_check` TCB:** **`13,494` lines** of zero-dependency, `#![forbid(unsafe_code)]`, float-free Rust.
 
 ---
 
