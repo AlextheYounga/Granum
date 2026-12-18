@@ -28,7 +28,9 @@ Granum is built for researchers who want deterministic, auditable verification w
 
 - **Discrete & rational mathematics:** exact rational algebra, polynomial identities, sum-of-squares (SOS) certificates, modular arithmetic, and rational trigonometry / chromogeometry with zero real-number or floating-point assumptions.
 - **Discrete physics & causal set theory:** verifying finite partial orders, 2D orders, sequential growth rules, and discrete invariants or estimators with explicit, root-free error bounds.
-- **Exact, reproducible computational checking:** finite-certificate verification for discrete models, bounded processes, and exact numerical checks where every unit (*grain*), finite bound (*width*), and approximation (`Est[τ]`) must be explicit and auditable.
+- **Verified scientific computing, metrology & uncertainty quantification:** enforcing a type-level boundary (`Est[τ]` + `RegCert`) between exact algebraic quantities, certified error bounds, and uncertified statistical dispersion.
+- **Neuro-symbolic math & AI-assisted verification oracles:** separating untrusted search (LLMs, RL agents, computer algebra systems) from a fast, deterministic, closed-schema JSON certificate checker with structured failure diagnostics.
+- **Constructive foundations, bounded arithmetic & hardware datapaths:** an executable software testbed for finitist mathematics (in the spirit of Primitive Recursive Arithmetic) without completed infinities, as well as fixed-point FPGA/ASIC datapath verification where syntactic bit-width growth proves zero-overflow accumulators without floats.
 
 ---
 
