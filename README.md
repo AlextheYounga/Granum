@@ -112,8 +112,6 @@ We measure the full end-to-end TCB of `granum_check`—not just the lowest-level
 .
 ├── README.md
 ├── WHY_NOT_LEAN.md                         # Philosophy & technical comparison with Lean 4
-├── LICENSE-MIT                             # MIT license text
-├── LICENSE-APACHE                          # Apache-2.0 license text
 ├── docs/
 │   ├── KERNEL_SPEC_v0.1.1.md               # Core kernel specification
 │   ├── KERNEL_SPEC_v0.2_ADDENDUM.md        # v0.2 addendum (A1 paths, Est comparisons)
@@ -135,8 +133,3 @@ We measure the full end-to-end TCB of `granum_check`—not just the lowest-level
     └── causal_sets/causal_set_suite.json   # Finite orders & causal-set conformance suite
 ```
 
----
-
-## License
-
-Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
