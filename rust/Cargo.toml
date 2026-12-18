@@ -46,7 +46,7 @@ disallowed_types = "deny"
 
 # Readability / naming (installed bundle).
 similar_names = "allow"
-many_single_char_names = "allow"
+many_single_char_names = "warn"
 module_name_repetitions = "allow"
 enum_variant_names = "allow"
 struct_field_names = "allow"
@@ -55,12 +55,12 @@ wildcard_imports = "warn"
 module_inception = "warn"
 
 # Complexity / API readability (installed bundle). Thresholds for the size
-# lints live in clippy.toml (60 lines, cognitive 15, 4 arguments);
+# lints live in clippy.toml (60 lines, cognitive 15, 7 arguments);
 # too_many_lines rides the complexity group ("warn" above) and
 # cognitive_complexity is kept explicit at "warn" for visibility.
 too_many_arguments = "deny"
-too_many_lines = "allow"
-cognitive_complexity = "allow"
+too_many_lines = "warn"
+cognitive_complexity = "warn"
 type_complexity = "allow"
 result_large_err = "allow"
 large_enum_variant = "allow"

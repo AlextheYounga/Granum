@@ -144,86 +144,109 @@ fn bit_len_limbs(limbs: &[u64], len: usize) -> usize {
 /// Unsigned long division `num / den` returning `(quotient, remainder)`.
 /// Caller guarantees `den` is nonzero.
 fn div_rem_mag(num: &BigInt, den: &BigInt) -> ([u64; MAX_LIMBS], [u64; MAX_LIMBS]) {
-    let nlen = usize::from(num.len);
-    let dlen = usize::from(den.len);
-    if nlen == 0 {
+    let num_len = usize::from(num.len);
+    let den_len = usize::from(den.len);
+    if num_len == 0 {
         return ([0u64; MAX_LIMBS], [0u64; MAX_LIMBS]);
     }
-    let num_slice = num.limbs.get(..nlen).unwrap_or(&[]);
-    let den_slice = den.limbs.get(..dlen).unwrap_or(&[]);
+    let num_slice = num.limbs.get(..num_len).unwrap_or(&[]);
+    let den_slice = den.limbs.get(..den_len).unwrap_or(&[]);
     match cmp_mag_slice(num_slice, den_slice) {
         Ordering::Less => return ([0u64; MAX_LIMBS], num.limbs),
         Ordering::Equal => {
-            let mut q = [0u64; MAX_LIMBS];
-            set_limb(&mut q, 0, 1);
-            return (q, [0u64; MAX_LIMBS]);
+            let mut quotient = [0u64; MAX_LIMBS];
+            set_limb(&mut quotient, 0, 1);
+            return (quotient, [0u64; MAX_LIMBS]);
         }
         Ordering::Greater => {}
     }
-
     // Fast path: single-limb divisor.
-    if dlen == 1 {
-        let d = u128::from(limb_at(&den.limbs, 0));
-        let mut q = [0u64; MAX_LIMBS];
-        let mut rem = 0u128;
-        for i in (0..nlen).rev() {
-            let cur = rem.wrapping_shl(64) | u128::from(limb_at(&num.limbs, i));
-            let qi = cur.checked_div(d).unwrap_or(0);
-            rem = cur.checked_rem(d).unwrap_or(0);
-            set_limb(&mut q, i, low_u64(qi));
-        }
-        let mut r = [0u64; MAX_LIMBS];
-        set_limb(&mut r, 0, low_u64(rem));
-        return (q, r);
+    if den_len == 1 {
+        return div_rem_single_limb(num, num_len, limb_at(&den.limbs, 0));
     }
+    div_rem_binary_long(num, num_len, den, den_len)
+}
 
-    // Multi-limb binary long division: simple, exact, and fast for <= 1024 bits.
-    let mut q = [0u64; MAX_LIMBS];
-    let mut r = [0u64; MAX_LIMBS];
-    let mut r_len = 0usize;
-    let nbits = bit_len_limbs(&num.limbs, nlen);
-    let base = 1u128.wrapping_shl(64);
+/// Fast path of `div_rem_mag`: divide by a single-limb `divisor`.
+fn div_rem_single_limb(num: &BigInt, num_len: usize, divisor_limb: u64) -> ([u64; MAX_LIMBS], [u64; MAX_LIMBS]) {
+    let divisor = u128::from(divisor_limb);
+    let mut quotient = [0u64; MAX_LIMBS];
+    let mut remainder = 0u128;
+    for index in (0..num_len).rev() {
+        let cur = remainder.wrapping_shl(64) | u128::from(limb_at(&num.limbs, index));
+        let quotient_limb = cur.checked_div(divisor).unwrap_or(0);
+        remainder = cur.checked_rem(divisor).unwrap_or(0);
+        set_limb(&mut quotient, index, low_u64(quotient_limb));
+    }
+    let mut rem = [0u64; MAX_LIMBS];
+    set_limb(&mut rem, 0, low_u64(remainder));
+    (quotient, rem)
+}
 
-    for bit in (0..nbits).rev() {
+/// Multi-limb binary long division: simple, exact, and fast for <= 1024 bits.
+fn div_rem_binary_long(
+    num: &BigInt,
+    num_len: usize,
+    den: &BigInt,
+    den_len: usize,
+) -> ([u64; MAX_LIMBS], [u64; MAX_LIMBS]) {
+    let mut quotient = [0u64; MAX_LIMBS];
+    let mut remainder = [0u64; MAX_LIMBS];
+    let mut remainder_len = 0usize;
+    let num_bits = bit_len_limbs(&num.limbs, num_len);
+    let den_slice = den.limbs.get(..den_len).unwrap_or(&[]);
+
+    for bit in (0..num_bits).rev() {
         let word = bit.checked_div(64).unwrap_or(0);
         let shift = u32::try_from(bit.checked_rem(64).unwrap_or(0)).unwrap_or(0);
-        let mut carry = limb_at(&num.limbs, word).wrapping_shr(shift) & 1;
-        let lim = r_len.saturating_add(1).min(MAX_LIMBS);
-        for slot in r.iter_mut().take(lim) {
-            let next_carry = slot.wrapping_shr(63);
-            *slot = slot.wrapping_shl(1) | carry;
-            carry = next_carry;
-        }
-        if r_len < MAX_LIMBS && limb_at(&r, r_len) != 0 {
-            r_len = r_len.saturating_add(1);
-        }
-        r_len = effective_len(&r, r_len);
+        let incoming = limb_at(&num.limbs, word).wrapping_shr(shift) & 1;
+        shift_mag_left(&mut remainder, &mut remainder_len, incoming);
 
-        // If r >= den, r -= den and set q[bit] = 1.
-        let r_slice = r.get(..r_len).unwrap_or(&[]);
-        if cmp_mag_slice(r_slice, den_slice) != Ordering::Less {
-            let mut borrow = 0u128;
-            for i in 0..r_len {
-                let ri = u128::from(limb_at(&r, i));
-                let di_limb = if i < dlen { limb_at(&den.limbs, i) } else { 0 };
-                let di = u128::from(di_limb).saturating_add(borrow);
-                if ri >= di {
-                    set_limb(&mut r, i, low_u64(ri.saturating_sub(di)));
-                    borrow = 0;
-                } else {
-                    let diff = base.saturating_add(ri).saturating_sub(di);
-                    set_limb(&mut r, i, low_u64(diff));
-                    borrow = 1;
-                }
-            }
-            r_len = effective_len(&r, r_len);
-            if let Some(slot) = q.get_mut(word) {
+        // If remainder >= den, remainder -= den and set quotient bit.
+        let remainder_slice = remainder.get(..remainder_len).unwrap_or(&[]);
+        if cmp_mag_slice(remainder_slice, den_slice) != Ordering::Less {
+            subtract_mag_in_place(&mut remainder, den, den_len, remainder_len);
+            remainder_len = effective_len(&remainder, remainder_len);
+            if let Some(slot) = quotient.get_mut(word) {
                 *slot |= 1u64.wrapping_shl(shift);
             }
         }
     }
 
-    (q, r)
+    (quotient, remainder)
+}
+
+/// Shift a magnitude one bit left, bringing in `incoming`, and refresh `mag_len`.
+fn shift_mag_left(mag: &mut [u64; MAX_LIMBS], mag_len: &mut usize, incoming: u64) {
+    let mut carry = incoming;
+    let lim = (*mag_len).saturating_add(1).min(MAX_LIMBS);
+    for slot in mag.iter_mut().take(lim) {
+        let next_carry = slot.wrapping_shr(63);
+        *slot = slot.wrapping_shl(1) | carry;
+        carry = next_carry;
+    }
+    if *mag_len < MAX_LIMBS && limb_at(mag, *mag_len) != 0 {
+        *mag_len = (*mag_len).saturating_add(1);
+    }
+    *mag_len = effective_len(mag, *mag_len);
+}
+
+/// Subtract `den` from `mag` in place over `sub_len` limbs; caller guarantees `mag >= den`.
+fn subtract_mag_in_place(mag: &mut [u64; MAX_LIMBS], den: &BigInt, den_len: usize, sub_len: usize) {
+    let mut borrow = 0u128;
+    for index in 0..sub_len {
+        let mag_limb = u128::from(limb_at(mag, index));
+        let den_borrow = if index < den_len { limb_at(&den.limbs, index) } else { 0 };
+        let sub = u128::from(den_borrow).saturating_add(borrow);
+        if mag_limb >= sub {
+            set_limb(mag, index, low_u64(mag_limb.saturating_sub(sub)));
+            borrow = 0;
+        } else {
+            let diff = 1u128.wrapping_shl(64).saturating_add(mag_limb).saturating_sub(sub);
+            set_limb(mag, index, low_u64(diff));
+            borrow = 1;
+        }
+    }
 }
 
 impl BigInt {
@@ -502,15 +525,15 @@ impl BigInt {
     }
 
     /// Non-negative greatest common divisor `gcd(|a|, |b|)`.
-    pub fn gcd(a: BigInt, b: BigInt) -> BigInt {
-        let mut x = a.abs();
-        let mut y = b.abs();
-        while !y.is_zero() {
-            let (_, r) = div_rem_mag(&x, &y);
-            x = y;
-            y = from_parts(false, r);
+    pub fn gcd(lhs: BigInt, rhs: BigInt) -> BigInt {
+        let mut left = lhs.abs();
+        let mut right = rhs.abs();
+        while !right.is_zero() {
+            let (_, remainder) = div_rem_mag(&left, &right);
+            left = right;
+            right = from_parts(false, remainder);
         }
-        x
+        left
     }
 }
 

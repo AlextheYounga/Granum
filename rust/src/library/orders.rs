@@ -26,16 +26,16 @@ pub fn pairs(p: &Order) -> Vec<(usize, usize)> {
 }
 
 /// `{ z : x < z < y }` (exclusive interval).
-pub fn interior(p: &Order, x: usize, y: usize) -> KResult<Set> {
+pub fn interior(p: &Order, lower: usize, upper: usize) -> KResult<Set> {
     let n = p.n();
-    let mut s = p.up_set(x)?.intersection(p.down_set(y)?)?;
-    if s.contains(x)? {
-        s.remove(x)?;
+    let mut interval = p.up_set(lower)?.intersection(p.down_set(upper)?)?;
+    if interval.contains(lower)? {
+        interval.remove(lower)?;
     }
-    if y < n && s.contains(y)? {
-        s.remove(y)?;
+    if upper < n && interval.contains(upper)? {
+        interval.remove(upper)?;
     }
-    Ok(s)
+    Ok(interval)
 }
 
 /// Links (covering pairs): `x < y` with empty interior.
@@ -88,6 +88,60 @@ pub fn reverse(p: &Order) -> KResult<Order> {
     Order::order(p.relation().transpose())
 }
 
+/// Breadth-first search over alternating paths from `root` in the strict
+/// comparability bipartite graph; returns the first free right vertex reached
+/// together with the parent map for the walk back to `root`.
+fn bfs_free_end(p: &Order, match_of: &[Option<usize>], root: usize) -> Option<(usize, Vec<Option<usize>>)> {
+    let n = match_of.len();
+    let mut parent: Vec<Option<usize>> = vec![None; n]; // right v → left u that reached it
+    let mut seen = vec![false; n];
+    let mut queue = vec![root];
+    let mut head = 0usize;
+    while let Some(&u) = queue.get(head) {
+        head = head.saturating_add(1);
+        for v in 0..n {
+            if lt(p, u, v) && !seen.get(v).copied().unwrap_or(true) {
+                if let Some(s) = seen.get_mut(v) {
+                    *s = true;
+                }
+                if let Some(slot) = parent.get_mut(v) {
+                    *slot = Some(u);
+                }
+                match match_of.get(v).copied().flatten() {
+                    None => return Some((v, parent)),
+                    Some(w) => queue.push(w),
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Augment the matching along the alternating path recorded in `parent`, from
+/// `free_end` back to `root` (each step moves to a strictly earlier BFS layer).
+fn augment(match_of: &mut [Option<usize>], root: usize, free_end: usize, parent: &[Option<usize>]) {
+    let n = match_of.len();
+    let mut v_opt = Some(free_end);
+    let mut guard = 0usize;
+    while let Some(v) = v_opt {
+        guard = guard.saturating_add(1);
+        if guard > n {
+            break; // unreachable bound: a path has ≤ n right vertices
+        }
+        let Some(u) = parent.get(v).copied().flatten() else { break };
+        let prev = (0..n).find(|&v2| match_of.get(v2).copied().flatten() == Some(u));
+        if let Some(slot) = match_of.get_mut(v) {
+            *slot = Some(u);
+        }
+        if let Some(pv) = prev {
+            if let Some(slot) = match_of.get_mut(pv) {
+                *slot = None;
+            }
+        }
+        v_opt = if u == root { None } else { prev };
+    }
+}
+
 /// Width (largest antichain) by Dilworth: `n − maximum matching` in the strict
 /// comparability bipartite graph (Kuhn's augmenting paths, iterative, `O(n³)`).
 pub fn width(p: &Order) -> usize {
@@ -95,56 +149,8 @@ pub fn width(p: &Order) -> usize {
     let mut match_of: Vec<Option<usize>> = vec![None; n]; // right vertex → left vertex
     let mut matched = 0usize;
     for root in 0..n {
-        // BFS over alternating paths from `root`.
-        let mut parent: Vec<Option<usize>> = vec![None; n]; // right v → left u that reached it
-        let mut seen = vec![false; n];
-        let mut queue = vec![root];
-        let mut head = 0usize;
-        let mut free_end: Option<usize> = None;
-        while let Some(&u) = queue.get(head) {
-            head = head.saturating_add(1);
-            for v in 0..n {
-                if lt(p, u, v) && !seen.get(v).copied().unwrap_or(true) {
-                    if let Some(s) = seen.get_mut(v) {
-                        *s = true;
-                    }
-                    if let Some(slot) = parent.get_mut(v) {
-                        *slot = Some(u);
-                    }
-                    match match_of.get(v).copied().flatten() {
-                        None => {
-                            free_end = Some(v);
-                            break;
-                        }
-                        Some(w) => queue.push(w),
-                    }
-                }
-            }
-            if free_end.is_some() {
-                break;
-            }
-        }
-        // Augment along the path (each step moves to a strictly earlier BFS layer).
-        let mut v_opt = free_end;
-        let mut guard = 0usize;
-        while let Some(v) = v_opt {
-            guard = guard.saturating_add(1);
-            if guard > n {
-                break; // unreachable bound: a path has ≤ n right vertices
-            }
-            let Some(u) = parent.get(v).copied().flatten() else { break };
-            let prev = (0..n).find(|&v2| match_of.get(v2).copied().flatten() == Some(u));
-            if let Some(slot) = match_of.get_mut(v) {
-                *slot = Some(u);
-            }
-            if let Some(pv) = prev {
-                if let Some(slot) = match_of.get_mut(pv) {
-                    *slot = None;
-                }
-            }
-            v_opt = if u == root { None } else { prev };
-        }
-        if free_end.is_some() {
+        if let Some((free_end, parent)) = bfs_free_end(p, &match_of, root) {
+            augment(&mut match_of, root, free_end, &parent);
             matched = matched.saturating_add(1);
         }
     }
@@ -391,49 +397,67 @@ mod tests {
     }
 
     #[test]
-    fn diamond_and_x() {
-        let d = order(4, &[(0, 1), (0, 2), (1, 3), (2, 3)]);
-        assert_eq!(links(&d).unwrap().len(), 4);
-        assert_eq!(pairs(&d).len(), 5);
-        assert_eq!((width(&d), d.height().unwrap().value()), (2, 3));
-        assert_eq!(n_linext(&d).unwrap(), 2);
-        assert_eq!(aut_count(&d).unwrap(), 2);
-        assert_eq!(aut_cert(&d, &[vec![0, 1, 2, 3], vec![0, 2, 1, 3]]).unwrap(), 2);
-        let e = aut_cert(&d, &[vec![0, 1, 2, 3], vec![3, 1, 2, 0]]).unwrap_err();
+    fn diamond_structure() {
+        let diamond = order(4, &[(0, 1), (0, 2), (1, 3), (2, 3)]);
+        assert_eq!(links(&diamond).unwrap().len(), 4);
+        assert_eq!(pairs(&diamond).len(), 5);
+        assert_eq!((width(&diamond), diamond.height().unwrap().value()), (2, 3));
+        assert_eq!(n_linext(&diamond).unwrap(), 2);
+        assert_eq!(aut_count(&diamond).unwrap(), 2);
+        assert_eq!(nint(&diamond, 0).unwrap(), 4);
+        assert_eq!(nint(&diamond, 2).unwrap(), 1);
+        assert_eq!(ordering_fraction(&diamond).unwrap(), Rat::ratio(5, 6).unwrap());
+        assert_eq!(max_antichains(&diamond).unwrap(), vec![vec![0], vec![1, 2], vec![3]]);
+    }
+
+    #[test]
+    fn diamond_aut_certificates() {
+        let diamond = order(4, &[(0, 1), (0, 2), (1, 3), (2, 3)]);
+        assert_eq!(aut_cert(&diamond, &[vec![0, 1, 2, 3], vec![0, 2, 1, 3]]).unwrap(), 2);
+        let e = aut_cert(&diamond, &[vec![0, 1, 2, 3], vec![3, 1, 2, 0]]).unwrap_err();
         assert_eq!(e.code, ErrorCode::CertificateInvalid(CertDetail::Aut));
         assert_eq!(
-            aut_cert(&d, &[vec![0, 1, 2, 3]]).unwrap_err().code,
+            aut_cert(&diamond, &[vec![0, 1, 2, 3]]).unwrap_err().code,
             ErrorCode::CertificateInvalid(CertDetail::AutComplete)
         );
-        assert_eq!(nint(&d, 0).unwrap(), 4);
-        assert_eq!(nint(&d, 2).unwrap(), 1);
-        assert_eq!(ordering_fraction(&d).unwrap(), Rat::ratio(5, 6).unwrap());
-        assert_eq!(max_antichains(&d).unwrap(), vec![vec![0], vec![1, 2], vec![3]]);
-        let x = order(6, &[(0, 2), (1, 2), (1, 3), (2, 4), (3, 4), (3, 5)]);
+    }
+
+    #[test]
+    fn x_order_certificates() {
+        let x_order = order(6, &[(0, 2), (1, 2), (1, 3), (2, 4), (3, 4), (3, 5)]);
         assert_eq!(
-            nat_label(&x, &[2, 0, 1, 3, 4, 5]).unwrap_err().code,
+            nat_label(&x_order, &[2, 0, 1, 3, 4, 5]).unwrap_err().code,
             ErrorCode::CertificateInvalid(CertDetail::Natural)
         );
-        nat_label(&x, &[0, 1, 2, 3, 4, 5]).unwrap();
-        exists_linext(&x, &[1, 3, 0, 2, 5, 4]).unwrap();
+        nat_label(&x_order, &[0, 1, 2, 3, 4, 5]).unwrap();
+        exists_linext(&x_order, &[1, 3, 0, 2, 5, 4]).unwrap();
         assert_eq!(
-            exists_linext(&x, &[2, 0, 1, 3, 4, 5]).unwrap_err().code,
+            exists_linext(&x_order, &[2, 0, 1, 3, 4, 5]).unwrap_err().code,
             ErrorCode::CertificateInvalid(CertDetail::Witness)
         );
-        assert_eq!(chain_cover(&x, &[vec![0, 2, 4], vec![1, 3, 5]]).unwrap(), 2);
+        assert_eq!(chain_cover(&x_order, &[vec![0, 2, 4], vec![1, 3, 5]]).unwrap(), 2);
         assert_eq!(
-            chain_cover(&x, &[vec![0, 1], vec![2, 3, 4, 5]]).unwrap_err().code,
+            chain_cover(&x_order, &[vec![0, 1], vec![2, 3, 4, 5]]).unwrap_err().code,
             ErrorCode::CertificateInvalid(CertDetail::ChainCover)
         );
-        assert_eq!(antichain_partition(&x, &[vec![0, 1], vec![2, 3], vec![4, 5]]).unwrap(), 3);
+        assert_eq!(antichain_partition(&x_order, &[vec![0, 1], vec![2, 3], vec![4, 5]]).unwrap(), 3);
         assert_eq!(
-            antichain_partition(&x, &[vec![0, 2], vec![1, 3, 4, 5]]).unwrap_err().code,
+            antichain_partition(&x_order, &[vec![0, 2], vec![1, 3, 4, 5]]).unwrap_err().code,
             ErrorCode::CertificateInvalid(CertDetail::AntichainPartition)
         );
-        assert_eq!(width(&x), 2);
-        assert_eq!(minimal(&x), vec![0, 1]);
-        assert_eq!(maximal(&x), vec![4, 5]);
-        assert!(reverse(&x).unwrap().le(4, 0).unwrap());
+    }
+
+    #[test]
+    fn x_order_structure() {
+        let x_order = order(6, &[(0, 2), (1, 2), (1, 3), (2, 4), (3, 4), (3, 5)]);
+        assert_eq!(width(&x_order), 2);
+        assert_eq!(minimal(&x_order), vec![0, 1]);
+        assert_eq!(maximal(&x_order), vec![4, 5]);
+        assert!(reverse(&x_order).unwrap().le(4, 0).unwrap());
+    }
+
+    #[test]
+    fn chain_and_antichain_width() {
         let chain = order(5, &[(0, 1), (1, 2), (2, 3), (3, 4)]);
         assert_eq!(width(&chain), 1);
         assert_eq!(bd_action(&chain).unwrap(), 5 - 8 + 12 - 4);

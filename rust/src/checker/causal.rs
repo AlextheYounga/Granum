@@ -9,8 +9,23 @@
 //! `kernel::process::run` / `bounded_live`) and `mpoly` (identity).
 //!
 //! The test fails on any disagreement and prints both outputs.
+#![allow(
+    clippy::result_large_err,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::panic,
+    clippy::type_complexity,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::too_many_lines,
+    dead_code,
+    missing_docs
+)]
 
-use super::common::{self, closed_objects, parse_expr, parse_json, spec_v011, spec_v02_shapes, E, J};
+use super::common::{self, *};
 
 use std::collections::BTreeMap;
 
@@ -74,10 +89,7 @@ fn state_show(s: &GrowState) -> String {
 
 fn state_matches(s: &GrowState, j: &J) -> bool {
     let c: Option<Vec<Vec<usize>>> = j.get("C").map(|c| {
-        c.arr()
-            .iter()
-            .map(|p| p.arr().iter().filter_map(|x| x.int().and_then(|v| usize::try_from(v).ok())).collect())
-            .collect()
+        c.arr().iter().map(|p| p.arr().iter().filter_map(|x| x.int().map(|v| v as usize)).collect()).collect()
     });
     let mine: Vec<Vec<usize>> = s.pasts.iter().map(|p| growth::mask_list(*p)).collect();
     c.as_ref() == Some(&mine)
@@ -174,10 +186,10 @@ fn pairs_of(v: &CV) -> R<Vec<(usize, usize)>> {
         .iter()
         .map(|p| {
             let x = nats(p)?;
-            let [first, second] = x.as_slice() else {
+            if x.len() != 2 {
                 return m("pair expected");
-            };
-            Ok((*first, *second))
+            }
+            Ok((x[0], x[1]))
         })
         .collect()
 }
@@ -194,12 +206,16 @@ fn pair_list(xs: &[(usize, usize)]) -> CV {
 fn need_order(v: &CV) -> R<&Order> {
     match v {
         CV::Ord(o) => Ok(o),
-        CV::Strict(s) => {
-            Err(AnyOrder::Strict(s.clone()).require_order().err().map_or(Fail::M("strict accepted".into()), Fail::K))
-        }
-        CV::Rel(r) => {
-            Err(AnyOrder::Uncertified(r.clone()).require_order().err().map_or(Fail::M("rel accepted".into()), Fail::K))
-        }
+        CV::Strict(s) => Err(AnyOrder::Strict(s.clone())
+            .require_order()
+            .err()
+            .map(Fail::K)
+            .unwrap_or(Fail::M("strict accepted".into()))),
+        CV::Rel(r) => Err(AnyOrder::Uncertified(r.clone())
+            .require_order()
+            .err()
+            .map(Fail::K)
+            .unwrap_or(Fail::M("rel accepted".into()))),
         o => kerr(ErrorCode::UncertifiedOrder, format!("{} is not an Order", show(o))),
     }
 }
@@ -274,8 +290,7 @@ fn div_rat(a: Rat, b: Rat) -> R<Rat> {
 
 /// Γ(a/2)/Γ(b/2) for a, b ≥ 1 of the same parity (a finite product).
 fn gamma_ratio(a: i128, b: i128) -> R<Rat> {
-    let parity = a.checked_sub(b).ok_or_else(|| Fail::M("gamma_ratio arguments overflow".into()))?;
-    if a < 1 || b < 1 || parity % 2 != 0 {
+    if a < 1 || b < 1 || (a - b) % 2 != 0 {
         return m("gamma_ratio needs positive arguments of equal parity");
     }
     let (lo, hi, inv) = if a <= b { (a, b, true) } else { (b, a, false) };
@@ -283,7 +298,7 @@ fn gamma_ratio(a: i128, b: i128) -> R<Rat> {
     let mut x = lo;
     while x < hi {
         p = p.mul(Rat::ratio(x, 2)?)?; // Γ(x/2 + 1) = (x/2) Γ(x/2)
-        x = x.checked_add(2).ok_or_else(|| Fail::M("gamma_ratio index overflow".into()))?;
+        x += 2;
     }
     if inv {
         div_rat(Rat::ONE, p)
@@ -294,13 +309,9 @@ fn gamma_ratio(a: i128, b: i128) -> R<Rat> {
 
 /// Myrheim–Meyer f(d) = d! / (2 ∏_{k=0}^{d−1} (d/2 + k)).
 fn mm_f(d: usize) -> R<Rat> {
-    let d_i = i128::try_from(d).map_err(|_| Fail::M("dimension out of i128 range".into()))?;
     let mut p = Rat::ONE;
     for k in 0..d {
-        let k_i = i128::try_from(k).map_err(|_| Fail::M("index out of i128 range".into()))?;
-        let term =
-            k_i.checked_mul(2).and_then(|v| d_i.checked_add(v)).ok_or_else(|| Fail::M("mm_f term overflow".into()))?;
-        p = p.mul(Rat::ratio(term, 2)?)?;
+        p = p.mul(Rat::ratio(d as i128 + 2 * k as i128, 2)?)?;
     }
     div_rat(fact(d)?, Rat::from_int(2).mul(p)?)
 }
@@ -319,7 +330,7 @@ fn intern_tag(s: &str) -> &'static str {
     use std::collections::HashSet;
     use std::sync::{Mutex, OnceLock};
     static POOL: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
-    let mut set = POOL.get_or_init(|| Mutex::new(HashSet::new())).lock().unwrap_or_else(|e| e.into_inner());
+    let mut set = POOL.get_or_init(|| Mutex::new(HashSet::new())).lock().unwrap();
     if let Some(&existing) = set.get(s) {
         return existing;
     }
@@ -534,13 +545,13 @@ impl Ctx {
             "top_maximal" => {
                 let r = rel_of(arg(0)?)?;
                 let n = r.n();
-                CV::B(n == 0 || (0..n.saturating_sub(1)).all(|j| !r.get(n.saturating_sub(1), j).unwrap_or(true)))
+                CV::B(n == 0 || (0..n - 1).all(|j| !r.get(n - 1, j).unwrap_or(true)))
             }
             // §4.1 (v0.1.1): the newest element n−1 is above every other element; false when n = 0.
             "newborn_is_post" => {
                 let r = rel_of(arg(0)?)?;
                 let n = r.n();
-                CV::B(n > 0 && (0..n.saturating_sub(1)).all(|j| r.get(j, n.saturating_sub(1)).unwrap_or(false)))
+                CV::B(n > 0 && (0..n - 1).all(|j| r.get(j, n - 1).unwrap_or(false)))
             }
             "natural_rel" => {
                 let r = rel_of(arg(0)?)?;
@@ -587,23 +598,22 @@ impl Ctx {
                 let s = orders::interior(ord(0)?, nat_of(arg(1)?)?, nat_of(arg(2)?)?)?;
                 nat_list(&s.iter().collect::<Vec<_>>())
             }
-            "icard" => q(i128::try_from(orders::interior(ord(0)?, nat_of(arg(1)?)?, nat_of(arg(2)?)?)?.len())
-                .unwrap_or(i128::MAX)),
-            "height" => q(i128::try_from(ord(0)?.height()?.value()).unwrap_or(i128::MAX)),
+            "icard" => q(orders::interior(ord(0)?, nat_of(arg(1)?)?, nat_of(arg(2)?)?)?.len() as i128),
+            "height" => q(ord(0)?.height()?.value() as i128),
             "width" => q(orders::width(ord(0)?) as i128),
-            "size" => q(i128::try_from(ord(0)?.n()).unwrap_or(i128::MAX)),
+            "size" => q(ord(0)?.n() as i128),
             "chain_cover" => {
                 let parts: Vec<Vec<usize>> = list_of(arg(1)?)?.iter().map(nats).collect::<R<_>>()?;
-                q(i128::try_from(orders::chain_cover(ord(0)?, &parts)?).unwrap_or(i128::MAX))
+                q(orders::chain_cover(ord(0)?, &parts)? as i128)
             }
             "antichain_partition" => {
                 let parts: Vec<Vec<usize>> = list_of(arg(1)?)?.iter().map(nats).collect::<R<_>>()?;
-                q(i128::try_from(orders::antichain_partition(ord(0)?, &parts)?).unwrap_or(i128::MAX))
+                q(orders::antichain_partition(ord(0)?, &parts)? as i128)
             }
             "minimal" => nat_list(&orders::minimal(ord(0)?)),
             "maximal" => nat_list(&orders::maximal(ord(0)?)),
             "max_antichains" => CV::L(orders::max_antichains(ord(0)?)?.iter().map(|a| nat_list(a)).collect()),
-            "n_linext" => q(i128::try_from(orders::n_linext(ord(0)?)?).unwrap_or(i128::MAX)),
+            "n_linext" => q(orders::n_linext(ord(0)?)? as i128),
             "nat_label" => {
                 orders::nat_label(ord(0)?, &nats(arg(1)?)?)?;
                 CV::B(true)
@@ -614,9 +624,9 @@ impl Ctx {
             }
             "aut_cert" => {
                 let ps: Vec<Vec<usize>> = list_of(arg(1)?)?.iter().map(nats).collect::<R<_>>()?;
-                q(i128::try_from(orders::aut_cert(ord(0)?, &ps)?).unwrap_or(i128::MAX))
+                q(orders::aut_cert(ord(0)?, &ps)? as i128)
             }
-            "aut_count" => q(i128::try_from(orders::aut_count(ord(0)?)?).unwrap_or(i128::MAX)),
+            "aut_count" => q(orders::aut_count(ord(0)?)? as i128),
             "ordering_fraction" => CV::Q(orders::ordering_fraction(ord(0)?)?),
             "nint" => q(orders::nint(ord(0)?, nat_of(arg(1)?)?)? as i128),
             "bd_action" => q(orders::bd_action(ord(0)?)?),
@@ -626,12 +636,7 @@ impl Ctx {
             "perm_reverse" => {
                 let p = perm_of(arg(0)?)?;
                 let n = p.n();
-                CV::Perm(Perm::new(
-                    p.as_slice()
-                        .iter()
-                        .map(|&x| n.checked_sub(1).and_then(|v| v.checked_sub(x)).unwrap_or(0))
-                        .collect(),
-                )?)
+                CV::Perm(Perm::new(p.as_slice().iter().map(|&x| n - 1 - x).collect())?)
             }
             "order2d" => CV::O2(Order2D::new(perm_of(arg(0)?)?, perm_of(arg(1)?)?)?),
             "to_order" => match arg(0)? {
@@ -645,13 +650,13 @@ impl Ctx {
                     seen.insert(format!("{:?}", o.relation()));
                     Ok(())
                 })?;
-                q(i128::try_from(seen.len()).unwrap_or(i128::MAX))
+                q(seen.len() as i128)
             }
             "avg_of_2d" => {
                 let (mut sum, mut cnt) = (Rat::ZERO, 0i128);
                 growth::for_all_2d(nat_of(arg(0)?)?, |o| {
                     sum = sum.add(orders::ordering_fraction(o)?)?;
-                    cnt = cnt.saturating_add(1);
+                    cnt += 1;
                     Ok(())
                 })?;
                 CV::Q(div_rat(sum, Rat::from_int(cnt))?)
@@ -659,10 +664,7 @@ impl Ctx {
             "lightcone" => CV::Ord(lightcone(&ints(arg(0)?)?, &ints(arg(1)?)?)?),
             "mono" => {
                 let (u, v) = (ints(arg(0)?)?, ints(arg(1)?)?);
-                CV::B(
-                    u.len() == v.len()
-                        && u.iter().zip(&u).zip(v.iter().zip(&v)).all(|((a, b), (c, d))| (a < b) == (c < d)),
-                )
+                CV::B(u.len() == v.len() && (0..u.len()).all(|i| (0..u.len()).all(|j| (u[i] < u[j]) == (v[i] < v[j]))))
             }
             "vpoly" => {
                 let (u, c) = (ints(arg(0)?)?, ints(arg(1)?)?);
@@ -679,43 +681,32 @@ impl Ctx {
             "vpow2" => CV::L(ints(arg(0)?)?.iter().map(|&x| Ok(CV::Q(rpow(Rat::from_int(2), x)?))).collect::<R<_>>()?),
             "ranks" => nat_list(&ranks(&ints(arg(0)?)?)),
             // enumerations
-            "count_labeled" => q(i128::try_from(growth::labelled_posets(nat_of(arg(0)?)?)?.len()).unwrap_or(i128::MAX)),
-            "count_natural" => q(i128::try_from(growth::natural_causets(nat_of(arg(0)?)?)?.len()).unwrap_or(i128::MAX)),
+            "count_labeled" => q(growth::labelled_posets(nat_of(arg(0)?)?)?.len() as i128),
+            "count_natural" => q(growth::natural_causets(nat_of(arg(0)?)?)?.len() as i128),
             "count_unlabeled" => {
                 let mut seen = std::collections::BTreeSet::new();
                 for d in growth::labelled_posets(nat_of(arg(0)?)?)? {
                     seen.insert(growth::canonical(&growth::order_of(&d)?)?);
                 }
-                q(i128::try_from(seen.len()).unwrap_or(i128::MAX))
+                q(seen.len() as i128)
             }
             "class_sums" => {
                 let (c, a, b) = growth::class_sums(nat_of(arg(0)?)?)?;
-                CV::L(vec![
-                    q(i128::try_from(c).unwrap_or(i128::MAX)),
-                    q(i128::try_from(a).unwrap_or(i128::MAX)),
-                    q(i128::try_from(b).unwrap_or(i128::MAX)),
-                ])
+                CV::L(vec![q(c as i128), q(a as i128), q(b as i128)])
             }
             // Myrheim–Meyer and growth dynamics
             "mm_f" => CV::Q(mm_f(nat_of(arg(0)?)?)?),
             "gamma_ratio" => CV::Q(gamma_ratio(int_of(arg(0)?)?, int_of(arg(1)?)?)?),
             "mm_f_gamma" => {
                 let d = nat_of(arg(0)?)?;
-                CV::Q(div_rat(
-                    fact(d)?.mul(gamma_ratio(
-                        i128::try_from(d).unwrap_or(i128::MAX),
-                        i128::try_from(d).unwrap_or(i128::MAX).checked_mul(3).unwrap_or(i128::MAX),
-                    )?)?,
-                    Rat::from_int(2),
-                )?)
+                CV::Q(div_rat(fact(d)?.mul(gamma_ratio(d as i128, 3 * d as i128)?)?, Rat::from_int(2))?)
             }
             "eq12_vs_eq6" => {
                 let p = rat_of(arg(0)?)?;
-                let nmax = u64::try_from(nat_of(arg(1)?)?).map_err(|_| Fail::M("nmax out of u64 range".into()))?;
+                let nmax = nat_of(arg(1)?)? as u64;
                 let qq = Rat::ONE.sub(p)?;
                 let ratio = div_rat(p, qq)?;
-                let t: Vec<Rat> =
-                    (0..=i128::try_from(nmax).unwrap_or(i128::MAX)).map(|k| rpow(ratio, k)).collect::<R<_>>()?;
+                let t: Vec<Rat> = (0..=nmax as i128).map(|k| rpow(ratio, k)).collect::<R<_>>()?;
                 let mut equal = 0i128;
                 for n in 0..=nmax {
                     let mut triples = vec![(0u64, 0u64)];
@@ -728,7 +719,7 @@ impl Ctx {
                         let a = growth::transition(&Dynamics::Csg(t.clone()), n, varpi, mm)?;
                         let b = growth::transition(&Dynamics::Percolation(p), n, varpi, mm)?;
                         if a == b {
-                            equal = equal.checked_add(1).ok_or_else(|| Fail::M("count overflow".into()))?;
+                            equal += 1;
                         } else {
                             return m(format!("eq12 ≠ eq6 at (n={n}, ϖ={varpi}, m={mm}): {a} vs {b}"));
                         }
@@ -884,7 +875,7 @@ fn check_bound(b: &Bound<Rat>, j: &J) -> bool {
     match b {
         Bound::Interval { lo, hi } => {
             let iv = j.get("interval").map(J::arr).unwrap_or(&[]);
-            matches!(iv, [lo_j, hi_j] if jrat(lo_j) == Some(*lo) && jrat(hi_j) == Some(*hi))
+            iv.len() == 2 && jrat(&iv[0]) == Some(*lo) && jrat(&iv[1]) == Some(*hi)
         }
         Bound::Estimator(eb) => {
             j.get("estimator").map(J::str) == Some(eb.name()) && j.get("value").and_then(jrat) == Some(*eb.value())
@@ -899,7 +890,7 @@ fn check_est_v02(v: &CV, j: &J) -> Result<(), String> {
     let inner = j.get("est").ok_or("record needs est")?;
     let bound_ok = match (e.bound(), inner.get("bound")) {
         (Bound::Interval { lo, hi }, Some(J::Arr(iv))) => {
-            matches!(iv.as_slice(), [lo_j, hi_j] if jrat(lo_j) == Some(*lo) && jrat(hi_j) == Some(*hi))
+            iv.len() == 2 && jrat(&iv[0]) == Some(*lo) && jrat(&iv[1]) == Some(*hi)
         }
         (Bound::Estimator(eb), Some(b @ J::Obj(_))) => {
             // the record names a registry entry and its params; the crate's value is the
@@ -917,7 +908,7 @@ fn check_est_v02(v: &CV, j: &J) -> Result<(), String> {
         _ => false,
     };
     let ok = inner.get("est").and_then(jrat) == Some(*e.declassify_for_report())
-        && inner.get("n").and_then(J::int) == Some(i128::try_from(e.n().value()).unwrap_or(i128::MAX))
+        && inner.get("n").and_then(J::int) == Some(e.n().value() as i128)
         && j.get("estimator").map(J::str) == Some(e.rule())
         && bound_ok;
     if ok {
@@ -931,7 +922,7 @@ fn check_est(v: &CV, j: &J) -> Result<(), String> {
     if spec_v02_shapes() {
         return check_est_v02(v, j);
     }
-    let n_ok = |n: u128| j.get("n").and_then(J::int) == Some(i128::try_from(n).unwrap_or(i128::MAX));
+    let n_ok = |n: u128| j.get("n").and_then(J::int) == Some(n as i128);
     let rule_ok = |r: &str| j.get("rule").map(J::str) == Some(r);
     let ok = match v {
         CV::Est(e) => {
@@ -1016,7 +1007,7 @@ fn check_expect(cx: &Ctx, c: &J) -> R<()> {
 fn m_compute(c: &J) -> R<()> {
     let mut q_lim = None;
     if let Some(d) = c.get("domain") {
-        let g = d.get("grain").map_or("Q", J::str);
+        let g = d.get("grain").map(J::str).unwrap_or("Q");
         if g != "Q" {
             return Err(Fail::U(format!("causal evaluator only supports Q, not domain {}", jshow(d))));
         }
@@ -1336,12 +1327,11 @@ fn m_process(c: &J) -> R<()> {
                     format!("step loop {:?} has no declared bound", step.get("loop").map(J::str)),
                 );
             }
-            step.get("rule").map_or("", J::str)
+            step.get("rule").map(J::str).unwrap_or("")
         }
         _ => "",
     };
-    let cap =
-        c.get("growth").and_then(|g| g.get("cap")).and_then(J::int).and_then(|v| usize::try_from(v).ok()).unwrap_or(0);
+    let cap = c.get("growth").and_then(|g| g.get("cap")).and_then(J::int).unwrap_or(0) as usize;
     let mut inv = GrowInvariants::default();
     let mut preds: Vec<Pred> = Vec::new();
     let strs = |j: Option<&J>| -> Vec<String> {
@@ -1375,9 +1365,7 @@ fn m_process(c: &J) -> R<()> {
                         "invariant keys {bad:?} not allowed (use a plain expression string or predicate.zero)"
                     ));
                 }
-                let body = i
-                    .get("predicate")
-                    .ok_or_else(|| Fail::F(crate::FormatError::new("predicate entry missing 'predicate'")))?;
+                let body = i.get("predicate").unwrap();
                 let over_step = match i.get("over").map(J::str) {
                     None => false,
                     Some("step") => true,
@@ -1469,8 +1457,8 @@ fn m_process(c: &J) -> R<()> {
                 let mut k = 0u64;
                 for e in &t.emitted {
                     if let Emit::Out(out) = e {
-                        w = w.mul(growth::transition(d, k, k.saturating_sub(out.unrelated), out.m)?)?;
-                        k = k.saturating_add(1);
+                        w = w.mul(growth::transition(d, k, k - out.unrelated, out.m)?)?;
+                        k += 1;
                     }
                 }
                 cmp("weight", CV::Q(w));
@@ -1518,15 +1506,13 @@ fn m_process(c: &J) -> R<()> {
             let (mut states, mut pairs, mut widen) = (0i128, 0i128, 0i128);
             let mut level = vec![p.init()];
             let mut seen: std::collections::BTreeSet<Vec<u64>> = std::collections::BTreeSet::new();
-            if !p.invariant(
-                level.first().ok_or_else(|| Fail::K(KernelError::new(ErrorCode::InvariantFails, "empty level")))?,
-            ) {
+            if !p.invariant(&level[0]) {
                 return kerr(ErrorCode::InvariantFails, "initial state");
             }
             for _depth in 0..=e {
                 let mut next = Vec::new();
                 for s in &level {
-                    states = states.saturating_add(1);
+                    states += 1;
                     let inputs: Vec<GrowInput> = match step_name {
                         "grow_stem" => {
                             growth::try_stems(s)?.into_iter().map(|m| GrowInput::Stem(growth::mask_list(m))).collect()
@@ -1549,7 +1535,7 @@ fn m_process(c: &J) -> R<()> {
                         let (t, out) = p.step(s.clone(), &i);
                         match out {
                             Emit::Out(_) => {
-                                pairs = pairs.saturating_add(1);
+                                pairs += 1;
                                 if !p.invariant(&t) {
                                     // counterexample: the first state whose successor fails (§4.1)
                                     return Err(Fail::KS(
@@ -1566,7 +1552,7 @@ fn m_process(c: &J) -> R<()> {
                                     next.push(t);
                                 }
                             }
-                            _ => widen = widen.saturating_add(1),
+                            _ => widen += 1,
                         }
                     }
                 }
@@ -1625,16 +1611,16 @@ fn m_process(c: &J) -> R<()> {
         }
         let mut raw = Rat::ZERO;
         for members in classes.values() {
-            let p0 = members.first().map(|(_, p)| *p).unwrap_or(Rat::ZERO);
+            let p0 = members[0].1;
             if matches!(me.get("covariance"), Some(J::Bool(true))) && members.iter().any(|(_, x)| *x != p0) {
                 return m("covariance fails: labellings of one class have different probabilities");
             }
             let w = members.len() as u128;
-            let o = &members.first().ok_or_else(|| Fail::M("no members".into()))?.0;
-            if w != orders::n_linext(o)?.checked_div(orders::aut_count(o)?).unwrap_or(0) {
+            let o = &members[0].0;
+            if w != orders::n_linext(o)? / orders::aut_count(o)? {
                 return m("W ≠ e/|Aut|");
             }
-            raw = raw.add(Rat::from_int(i128::try_from(orders::n_linext(o)?).unwrap_or(i128::MAX)).mul(p0)?)?;
+            raw = raw.add(Rat::from_int(orders::n_linext(o)? as i128).mul(p0)?)?;
         }
         if let Some(r) = me.get("raw_linext_sum") {
             if jrat(r) != Some(raw) {
@@ -1682,9 +1668,7 @@ fn m_process(c: &J) -> R<()> {
         let within = match lv.get("within") {
             None | Some(J::Null) => return kerr(ErrorCode::UnboundedLiveness, "live without within"),
             Some(w) => match w.int() {
-                Some(w) if w >= 1 => {
-                    usize::try_from(w).map_err(|_| Fail::F(crate::FormatError::new("within out of usize range")))?
-                }
+                Some(w) if w >= 1 => w as usize,
                 _ => return ferr(format!("live.within must be an integer >= 1, got {}", jshow(w))),
             },
         };
@@ -1723,7 +1707,7 @@ fn m_process(c: &J) -> R<()> {
                 let mut v = Vec::new();
                 for k in 0..=kmax {
                     for s in growth::natural_causets(k)? {
-                        v.push(GrowState::from_pasts(s.pasts));
+                        v.push(GrowState::from_pasts(s.pasts.clone()));
                     }
                 }
                 v
@@ -1802,7 +1786,7 @@ fn m_process(c: &J) -> R<()> {
         }
         let mut n_starts = 0i128;
         for s in &starts {
-            n_starts = n_starts.saturating_add(1);
+            n_starts += 1;
             let reached = match mode {
                 Mode::Policy => {
                     let pol = Policy { g: Grow { cap, inv: p.g.inv, start: s.clone() } };
@@ -1864,13 +1848,11 @@ fn legacy_live(c: &J, lv: &J, cap: usize, inv: GrowInvariants) -> R<()> {
     if let Some(k) = keys.iter().find(|k| !["psi", "B", "policy", "states_k_max", "expect_checked"].contains(k)) {
         return ferr(format!("unknown live key {k:?}"));
     }
-    LEGACY_LIVE.with(|n| n.set(n.get().saturating_add(1)));
+    LEGACY_LIVE.with(|n| n.set(n.get() + 1));
     let bound = match lv.get("B") {
         None | Some(J::Null) => None,
         Some(b) => match b.int() {
-            Some(b) if b >= 1 => {
-                u64::try_from(b).map_err(|_| Fail::F(crate::FormatError::new("live.B out of u64 range"))).ok()
-            }
+            Some(b) if b >= 1 => Some(b as u64),
             _ => return ferr(format!("live.B must be an integer >= 1 or null, got {}", jshow(b))),
         },
     };
@@ -1892,19 +1874,12 @@ fn legacy_live(c: &J, lv: &J, cap: usize, inv: GrowInvariants) -> R<()> {
     let mut checked = 0i128;
     for k in 0..=kmax {
         for s in growth::natural_causets(k)? {
-            let pol = Policy { g: Grow { cap, inv: p.g.inv, start: GrowState::from_pasts(s.pasts) } };
-            let steps = vec![(); bound.unwrap_or(0).try_into().unwrap_or(0)];
+            let pol = Policy { g: Grow { cap, inv: p.g.inv, start: GrowState::from_pasts(s.pasts.clone()) } };
+            let steps = vec![(); bound.unwrap_or(0) as usize];
             bounded_live(&pol, bound, &steps, |t: &GrowState, e| {
-                matches!(e, Emit::Out(_))
-                    && t.pasts.last().is_some_and(|last| {
-                        *last
-                            == 1u64
-                                .checked_shl(u32::try_from(t.k().saturating_sub(1)).unwrap_or(u32::MAX))
-                                .unwrap_or(0)
-                                .saturating_sub(1)
-                    })
+                matches!(e, Emit::Out(_)) && t.pasts.last().is_some_and(|last| *last == (1u64 << (t.k() - 1)) - 1)
             })?;
-            checked = checked.saturating_add(1);
+            checked += 1;
         }
     }
     if let Some(w) = lv.get("expect_checked").and_then(J::int) {
@@ -1942,7 +1917,7 @@ pub fn check(c: &J) -> R<()> {
     if spec_v011() {
         closed_objects(c).map_err(|e| Fail::F(crate::FormatError::new(e)))?;
     }
-    match c.get("method").map_or("", J::str) {
+    match c.get("method").map(J::str).unwrap_or("") {
         "compute" => m_compute(c),
         "order" => m_order(c),
         "identity" => m_identity(c),
@@ -2053,25 +2028,19 @@ pub fn judge_format_test(e: &J) -> R<()> {
     check(c)
 }
 
-pub fn run_causal_set_suite() -> Result<(), String> {
+pub fn run_causal_set_suite() {
     let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/causal_sets/causal_set_suite.json");
     let path = std::env::var("CAUSAL_SUITE").unwrap_or_else(|_| default.to_string());
     let path = path.as_str();
     let Ok(text) = std::fs::read_to_string(path) else {
         eprintln!("suite not found at {path}; skipping");
-        return Ok(());
+        return;
     };
-    let suite = match parse_json(&text) {
-        Ok(suite) => suite,
-        Err(error) => {
-            eprintln!("invalid suite at {path}: {error}");
-            return Err(format!("invalid suite at {path}: {error}"));
-        }
-    };
-    let entries = suite.get("entries").map(J::arr).ok_or_else(|| format!("suite at {path} is missing `entries`"))?;
+    let suite = parse_json(&text);
+    let entries = suite.get("entries").unwrap().arr();
     let mut fails = Vec::new();
     for e in entries {
-        let id = e.get("id").map(J::str).ok_or_else(|| format!("suite entry at {path} is missing `id`"))?;
+        let id = e.get("id").unwrap().str();
         match judge_entry(e) {
             Ok(()) => println!("PASS  {id}"),
             Err(Fail::K(k) | Fail::KS(k, _)) => {
@@ -2091,16 +2060,16 @@ pub fn run_causal_set_suite() -> Result<(), String> {
             }
         }
     }
-    println!("\ncausal-set suite: {}/{} pass", entries.len().saturating_sub(fails.len()), entries.len());
+    println!("\ncausal-set suite: {}/{} pass", entries.len() - fails.len(), entries.len());
     // format_tests: each must be refused with a FormatError (not a kernel code, not a pass)
     let fts = suite.get("format_tests").map(J::arr).unwrap_or(&[]);
-    let mut ft_ok = 0usize;
+    let mut ft_ok = 0;
     for e in fts {
-        let id = e.get("id").map(J::str).ok_or_else(|| format!("format test entry at {path} is missing `id`"))?;
-        let want = e.get("expect_format_error").map_or("", J::str);
+        let id = e.get("id").unwrap().str();
+        let want = e.get("expect_format_error").map(J::str).unwrap_or("");
         match judge_format_test(e) {
             Err(Fail::F(f)) if f.matches(want) => {
-                ft_ok = ft_ok.checked_add(1).ok_or_else(|| "format test count overflow".to_string())?;
+                ft_ok += 1;
                 println!("PASS  {id} ({f})");
             }
             Err(Fail::F(f)) => {
@@ -2129,53 +2098,34 @@ pub fn run_causal_set_suite() -> Result<(), String> {
         "legacy live{{psi,B,policy,states_k_max}} entries checked via the documented mapping: {}",
         LEGACY_LIVE.with(std::cell::Cell::get)
     );
-    if fails.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("disagreements: {fails:?}"))
-    }
+    assert!(fails.is_empty(), "disagreements: {fails:?}");
 }
 
 /// The `inputs: "all"` / `"exists"` search tries exactly the down-closed stems
 /// of each state; over every natural causet with k <= 4 (51 states) that is 407
 /// stems, the PR-03 step count. (An earlier note quoted 471; an independent Python
 /// enumeration also gives 407, so that figure is reported, not assumed.)
-pub fn run_stem_count_up_to_four() -> Result<(), String> {
+pub fn run_stem_count_up_to_four() {
     let mut total = 0usize;
     for k in 0..=4 {
-        for state in growth::natural_causets(k).map_err(|error| error.to_string())? {
-            total = total
-                .checked_add(growth::stems(&GrowState::from_pasts(state.pasts)).len())
-                .ok_or_else(|| "stem count overflow".to_string())?;
+        for s in growth::natural_causets(k).unwrap() {
+            total += growth::stems(&GrowState::from_pasts(s.pasts.clone())).len();
         }
     }
-    if total == 407 {
-        Ok(())
-    } else {
-        Err(format!("expected 407 stems, got {total}"))
-    }
+    assert_eq!(total, 407);
 }
 
 /// Closed objects (v0.1.1): unknown fields in live / predicate / exhaustive /
 /// factorization items are format errors; other objects are open.
-pub fn run_closed_objects_rules() -> Result<(), String> {
+pub fn run_closed_objects_rules() {
     let bad = parse_json(
         r#"{"method":"process","input":"stem","live":{"within":1,"predicate":{"holds":["newborn_is_post(R)"]},"inputs":"none","starts":"reachable","states_k_max":1}}"#,
-    )?;
-    expect_closed_objects_error(&bad, "inputs = 'none'")?;
+    );
+    assert!(closed_objects(&bad).unwrap_err().contains("inputs = 'none'"));
     let bad = parse_json(
         r#"{"method":"process","certificate":{"factorization":[{"of":"x","c":1,"factors":["x"],"extra":1}]}}"#,
-    )?;
-    expect_closed_objects_error(&bad, "'extra'")?;
-    let open = parse_json(r#"{"method":"process","growth":{"delta":1,"cap":3,"anything":2},"id":"Z"}"#)?;
-    closed_objects(&open)?;
-    Ok(())
-}
-
-fn expect_closed_objects_error(value: &J, expected: &str) -> Result<(), String> {
-    match closed_objects(value) {
-        Err(error) if error.contains(expected) => Ok(()),
-        Err(error) => Err(format!("expected error containing {expected:?}, got {error:?}")),
-        Ok(()) => Err(format!("expected error containing {expected:?}, got success")),
-    }
+    );
+    assert!(closed_objects(&bad).unwrap_err().contains("'extra'"));
+    let ok = parse_json(r#"{"method":"process","growth":{"delta":1,"cap":3,"anything":2},"id":"Z"}"#);
+    assert!(closed_objects(&ok).is_ok());
 }

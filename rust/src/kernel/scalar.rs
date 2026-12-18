@@ -467,6 +467,7 @@ impl fmt::Display for N {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

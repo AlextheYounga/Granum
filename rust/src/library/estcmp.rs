@@ -228,17 +228,17 @@ mod tests {
             ErrorCode::CertificateInvalid(CertDetail::EstBound)
         );
         // half_width h -> h² exactly; interval -> centre (lo+hi)/2, h (hi-lo)/2; all three agree
-        let a = Span::from_half_width(r(3, 5), r(1, 10)).unwrap();
-        let b = Span::new(r(3, 5), r(1, 100)).unwrap();
-        let c = Span::interval(r(1, 2), r(7, 10)).unwrap();
-        assert!(a == b && b == c);
+        let from_half = Span::from_half_width(r(3, 5), r(1, 10)).unwrap();
+        let from_centre = Span::new(r(3, 5), r(1, 100)).unwrap();
+        let from_interval = Span::interval(r(1, 2), r(7, 10)).unwrap();
+        assert!(from_half == from_centre && from_centre == from_interval);
         // the reported estimate is not the centre: est 13/20 inside [1/2, 7/10] still centres at 3/5
-        let e = Est::new(r(13, 20), 10, Bound::Interval { lo: r(1, 2), hi: r(7, 10) }, "m").unwrap();
-        assert_eq!(Span::of_est(&e).unwrap(), c);
-        assert_eq!(le(&x(3, 5), &Span::of_est(&e).unwrap()).unwrap(), Undetermined);
+        let estimate = Est::new(r(13, 20), 10, Bound::Interval { lo: r(1, 2), hi: r(7, 10) }, "m").unwrap();
+        assert_eq!(Span::of_est(&estimate).unwrap(), from_interval);
+        assert_eq!(le(&x(3, 5), &Span::of_est(&estimate).unwrap()).unwrap(), Undetermined);
         // Tri::holds: Undetermined is EstimateAsExact[undetermined]
-        let u = Undetermined.holds().unwrap_err();
-        assert_eq!(u.code.to_string(), "EstimateAsExact[undetermined]");
+        let error = Undetermined.holds().unwrap_err();
+        assert_eq!(error.code.to_string(), "EstimateAsExact[undetermined]");
         assert!(True.holds().unwrap() && !False.holds().unwrap());
     }
 

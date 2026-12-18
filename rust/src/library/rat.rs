@@ -208,13 +208,15 @@ impl Rat {
     }
 }
 
-/// Compare `a/b` with `c/d` (`b, d > 0`) exactly, without any multiplication,
-/// by comparing continued-fraction expansions. Never overflows.
-fn cmp_frac(mut a: BigInt, mut b: BigInt, mut c: BigInt, mut d: BigInt) -> Ordering {
+/// Compare `left_num/left_den` with `right_num/right_den` (`left_den, right_den > 0`)
+/// exactly, without any multiplication, by comparing continued-fraction
+/// expansions. Never overflows.
+fn cmp_frac(mut left_num: BigInt, mut left_den: BigInt, mut right_num: BigInt, mut right_den: BigInt) -> Ordering {
     let mut flipped = false;
     loop {
-        let (Ok((q1, r1)), Ok((q2, r2))) = (a.div_rem_euclid(b), c.div_rem_euclid(d)) else {
-            // Unreachable: b, d > 0 throughout.
+        let (Ok((q1, r1)), Ok((q2, r2))) = (left_num.div_rem_euclid(left_den), right_num.div_rem_euclid(right_den))
+        else {
+            // Unreachable: left_den, right_den > 0 throughout.
             return Ordering::Equal;
         };
         let ord = match q1.cmp(&q2) {
@@ -223,15 +225,15 @@ fn cmp_frac(mut a: BigInt, mut b: BigInt, mut c: BigInt, mut d: BigInt) -> Order
                 (true, false) => Ordering::Less,
                 (false, true) => Ordering::Greater,
                 (false, false) => {
-                    a = b;
-                    b = r1;
-                    c = d;
-                    d = r2;
+                    left_num = left_den;
+                    left_den = r1;
+                    right_num = right_den;
+                    right_den = r2;
                     flipped = !flipped;
                     continue;
                 }
             },
-            o => o,
+            other => other,
         };
         return if flipped { ord.reverse() } else { ord };
     }

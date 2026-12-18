@@ -1,10 +1,10 @@
 //! Unit checks for the §4.1 closed-object rules and the GRANUM_SPEC=0.2 extras.
 //! One #[test] so the GRANUM_SPEC env var is switched sequentially.
-#![allow(clippy::indexing_slicing)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 use granum_kernel::checker::common::*;
 
 fn claim(s: &str) -> Result<(), String> {
-    closed_objects(&parse_json(s)?)
+    closed_objects(&parse_json(s))
 }
 
 #[test]
@@ -35,7 +35,7 @@ fn closed_object_rules() {
         assert!(claim(r#"{"method":"identity","certificate":{"note":"x"}}"#).is_ok());
         assert!(inv("{}").is_ok());
         assert!(claim(r#"{"method":"reject","expect_error":"CertificateInvalid","x":1.5}"#).is_ok());
-        assert!(v02_envelope(&parse_json(r#"{"id":"A"}"#).expect("test JSON is valid")).is_ok());
+        assert!(v02_envelope(&parse_json(r#"{"id":"A"}"#)).is_ok());
     });
     with_spec(SpecMode::V02, || {
         assert!(claim(r#"{"method":"identity","certificate":{"note":"x"}}"#).is_err());
@@ -51,16 +51,10 @@ fn closed_object_rules() {
         assert!(claim(r#"{"let":[["natural_rel","1"]]}"#).is_err());
         assert!(claim(r#"{"state":["sos"]}"#).is_err());
         assert!(claim(r#"{"vars":["x_1"]}"#).is_ok());
-        assert!(v02_envelope(&parse_json(r#"{"id":"A"}"#).expect("test JSON is valid")).is_err());
-        assert!(v02_envelope(&parse_json(r#"{"kind":"proof","check":{}}"#).expect("test JSON is valid")).is_err());
-        assert!(v02_envelope(
-            &parse_json(r#"{"kind":"rejection","check":{"method":"identity"}}"#).expect("test JSON is valid")
-        )
-        .is_err());
-        assert!(v02_envelope(
-            &parse_json(r#"{"kind":"exact","check":{"method":"compute"}}"#).expect("test JSON is valid")
-        )
-        .is_ok());
+        assert!(v02_envelope(&parse_json(r#"{"id":"A"}"#)).is_err());
+        assert!(v02_envelope(&parse_json(r#"{"kind":"proof","check":{}}"#)).is_err());
+        assert!(v02_envelope(&parse_json(r#"{"kind":"rejection","check":{"method":"identity"}}"#)).is_err());
+        assert!(v02_envelope(&parse_json(r#"{"kind":"exact","check":{"method":"compute"}}"#)).is_ok());
         // final shape rulings
         let pd = r#"{"perm2d":[[0,1],[1,0]]}"#;
         assert!(claim(&format!(r#"{{"method":"order","construct":{pd}}}"#)).is_ok());
@@ -78,10 +72,8 @@ fn closed_object_rules() {
         assert!(claim(r#"{"method":"process","invariant":{"predicate":{"zero":["x"]}}}"#).is_err());
         assert!(claim(r#"{"method":"process","invariant":["x"]}"#).is_err());
         assert!(claim(r#"{"method":"process","invariant":[{"predicate":{"zero":["x"]}}]}"#).is_ok());
-        assert!(source_objects(Some(&parse_json(r#"[["W","p.1"]]"#).expect("test JSON is valid"))).is_err());
-        assert!(
-            source_objects(Some(&parse_json(r#"[{"ref":"W","where":"p.1"}]"#).expect("test JSON is valid"))).is_ok()
-        );
+        assert!(source_objects(Some(&parse_json(r#"[["W","p.1"]]"#))).is_err());
+        assert!(source_objects(Some(&parse_json(r#"[{"ref":"W","where":"p.1"}]"#))).is_ok());
         // spec-owner ruling: comparisons are exactly le, lt, eq; ge/gt are format errors
         let cmpc = |e: &str| claim(&format!(r#"{{"method":"compute","let":[["x","{e}"]],"expect":{{"x":true}}}}"#));
         for ok in ["le(1/2, r)", "lt(r, 3/4)", "eq(2, 2)", "le(r, mm_f(1))", "merge(1)", "edge(2)", "gte(1)", "x_ge(1)"]
@@ -120,7 +112,7 @@ fn closed_object_rules() {
 /// for an outermost failure).
 #[test]
 fn construct_kind_layers() {
-    let k = |s: &str| parse_json(s).expect("test JSON is valid");
+    let k = |s: &str| parse_json(s);
     let pd = r#"{"perm2d":[[0,1],[1,0]]}"#;
     assert_eq!(construct_root("order.R"), "construct");
     assert_eq!(construct_root("conv_pair.P"), "construct.P");
@@ -130,7 +122,7 @@ fn construct_kind_layers() {
     let detail = |r: Result<(), ConstructErr>| match r {
         Err(ConstructErr::Kind(e)) => {
             assert_eq!(e.code, granum_kernel::ErrorCode::KindMismatch);
-            e.detail
+            e.detail.clone()
         }
         other => panic!("expected KindMismatch, got {other:?}"),
     };
@@ -176,7 +168,7 @@ fn construct_kind_layers() {
 #[test]
 fn certificate_errors_carry_no_path() {
     use granum_kernel::{CertDetail, ErrorCode};
-    let k = |s: &str| parse_json(s).expect("test JSON is valid");
+    let k = |s: &str| parse_json(s);
     let err = |r: Result<Sealed, SlotErr>| match r {
         Err(SlotErr::Kernel(e)) => e,
         Err(o) => panic!("expected a kernel error, got {o:?}"),

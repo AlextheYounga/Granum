@@ -700,6 +700,7 @@ pub fn grid_check(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod tests {
     use super::*;
     use crate::library::rat::Rat;
@@ -863,7 +864,7 @@ mod tests {
                                                                                                   // rule 6 with a computed factorization (no certificate): x | x·y, multiplied out
         nz_derive(&p(x.clone()), NzDomain::Q, std::slice::from_ref(&h), &[]).unwrap();
         assert_eq!(
-            nz_derive(&p(x), NzDomain::ZMod(6), std::slice::from_ref(&h), &[]).unwrap_err().code,
+            nz_derive(&p(x.clone()), NzDomain::ZMod(6), std::slice::from_ref(&h), &[]).unwrap_err().code,
             ErrorCode::DivisionByZero
         );
         assert!(NzDomain::Fp(7).integral() && !NzDomain::ZMod(6).integral() && !NzDomain::Fp(6).integral());
@@ -881,9 +882,7 @@ mod tests {
     fn grid_counts_and_grid_tag() {
         // IN-04-style: 0 ≤ s_b(u,v) ≤ 1 for u, v ∈ [-1,1]², skipping null vectors.
         let f = |p: &[i128]| -> KResult<GridPoint> {
-            let Ok([a, b, c, d]) = <[i128; 4]>::try_from(p) else {
-                return Ok(GridPoint::Skip);
-            };
+            let (a, b, c, d) = (p[0], p[1], p[2], p[3]);
             let (qu, qv) = (a * a + b * b, c * c + d * d);
             if qu == 0 || qv == 0 {
                 return Ok(GridPoint::Skip);
@@ -898,7 +897,7 @@ mod tests {
         let grid = ErrorCode::CertificateInvalid(CertDetail::Grid);
         assert_eq!(grid_check(&box4, GridCounts { checked: 63, skipped: 18 }, f).unwrap_err().code, grid);
         // First failing point, in declared range order (last coordinate fastest).
-        let neg = |p: &[i128]| Ok(GridPoint::Checked(matches!(p, [a, b, ..] if *a + *b >= 0)));
+        let neg = |p: &[i128]| Ok(GridPoint::Checked(p[0] + p[1] >= 0));
         let e = grid_check(&[(-2, 2), (0, 3)], GridCounts { checked: 20, skipped: 0 }, neg).unwrap_err();
         assert_eq!(e.code, grid);
         assert_eq!(e.counterexample, Some(vec![-2, 0]));

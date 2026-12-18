@@ -64,11 +64,9 @@ pub struct Trace<S, O, V> {
     pub stopped_at: Option<u64>,
 }
 
-/// [`run`]'s result type: the outcome of running process `P` on a finite prefix.
-pub type RunTrace<P> = Trace<<P as Process>::State, <P as Process>::Out, <P as Process>::Wide>;
-
 /// `run(P, n, inputs)` with `n = inputs.len()`.
-pub fn run<P: Process>(p: &P, inputs: &[P::Input]) -> KResult<RunTrace<P>> {
+#[allow(clippy::type_complexity)]
+pub fn run<P: Process>(p: &P, inputs: &[P::Input]) -> KResult<Trace<P::State, P::Out, P::Wide>> {
     let n = u64::try_from(inputs.len()).map_err(|_| KernelError::new(ErrorCode::NonTotal, "prefix too long"))?;
     if let Some(b) = p.step_bound() {
         if n > b {
@@ -195,6 +193,7 @@ impl<S> Invariant<S> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod tests {
     use super::*;
 
@@ -204,7 +203,7 @@ mod tests {
         let zero: Invariant<(i128, i128)> = Invariant::Zero(vec![|s| Z::lit(s.0 + s.1 - 10)]);
         assert!(zero.holds(&(3, 7)).unwrap());
         assert!(!zero.holds(&(3, 8)).unwrap());
-        let pred: Invariant<Vec<u8>> = Invariant::Pred(|s| s.windows(2).all(|w| matches!(w, [a, b] if a <= b)));
+        let pred: Invariant<Vec<u8>> = Invariant::Pred(|s| s.windows(2).all(|w| w[0] <= w[1]));
         assert!(pred.holds(&vec![1, 2, 2, 5]).unwrap());
         assert!(!pred.holds(&vec![3, 1]).unwrap());
         let ovf: Invariant<u8> = Invariant::Zero(vec![|_| Z::lit(i128::MIN)]);

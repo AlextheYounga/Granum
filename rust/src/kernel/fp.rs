@@ -216,6 +216,7 @@ impl core::fmt::Display for Fp {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

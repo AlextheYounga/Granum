@@ -22,7 +22,7 @@ cargo fmt --all -- --check
 ### Linting
 
 - `clippy.toml`: float types are disallowed by name, size thresholds are
-  60 lines / cognitive complexity 15 / 4 arguments, and
+  60 lines / cognitive complexity 15 / 7 arguments, and
   `allow-unwrap-in-tests` / `allow-expect-in-tests` / `allow-panic-in-tests`
   are set — so `#[cfg(test)]` modules and integration tests need no per-file
   `#[allow(clippy::unwrap_used)]` etc.

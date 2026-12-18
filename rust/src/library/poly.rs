@@ -122,31 +122,31 @@ pub fn scomp<F: ExactField>(ctx: &F::Ctx, p: &[F], q: &[F], n: usize) -> KResult
 
 /// `sinv(p, N)`: compositional inverse below degree `N`; needs `p₀ = 0`, `NZ(p₁)`,
 /// else `NoCompositionalInverse`.
-pub fn sinv<F: ExactField>(ctx: &F::Ctx, p: &[F], n: usize) -> KResult<Vec<F>> {
+pub fn sinv<F: ExactField>(ctx: &F::Ctx, series: &[F], degree: usize) -> KResult<Vec<F>> {
     let bad = || err(ErrorCode::NoCompositionalInverse, "need c0 = 0 and c1 ≠ 0");
-    if p.first().is_some_and(|c| !c.is_zero()) {
+    if series.first().is_some_and(|c| !c.is_zero()) {
         return bad();
     }
-    let Some(p1) = p.get(1).cloned().and_then(NonZero::new) else { return bad() };
-    if n <= 1 {
+    let Some(p1) = series.get(1).cloned().and_then(NonZero::new) else { return bad() };
+    if degree <= 1 {
         return Ok(Vec::new());
     }
     let one = F::from_int(ctx, 1)?;
-    let mut q = vec![F::from_int(ctx, 0)?, one.div(&p1)?];
-    for k in 2..n {
-        let mut trial = q.clone();
+    let mut inverse = vec![F::from_int(ctx, 0)?, one.div(&p1)?];
+    for index in 2..degree {
+        let mut trial = inverse.clone();
         trial.push(F::from_int(ctx, 0)?);
-        let c = scomp(ctx, p, &trial, k.saturating_add(1))?;
-        let ck = match c.get(k) {
-            Some(x) => x.clone(),
+        let composed = scomp(ctx, series, &trial, index.saturating_add(1))?;
+        let coefficient = match composed.get(index) {
+            Some(value) => value.clone(),
             None => F::from_int(ctx, 0)?,
         };
-        if let Some(slot) = trial.get_mut(k) {
-            *slot = ck.div(&p1)?.neg()?;
+        if let Some(slot) = trial.get_mut(index) {
+            *slot = coefficient.div(&p1)?.neg()?;
         }
-        q = trial;
+        inverse = trial;
     }
-    Ok(strip(q))
+    Ok(strip(inverse))
 }
 
 #[cfg(test)]

@@ -53,29 +53,29 @@ impl MSet {
     }
 
     /// Add `k` copies of `i` within the declared width (else `Overflow`).
-    pub fn insert(&mut self, i: usize, k: u128) -> KResult<()> {
-        let lim = n_limit(self.w)?;
-        let n = self.counts.len();
-        let Some(c) = self.counts.get_mut(i) else { return index_err(i, n) };
-        match c.checked_add(k) {
-            Some(v) if v <= lim => {
-                *c = v;
+    pub fn insert(&mut self, index: usize, copies: u128) -> KResult<()> {
+        let limit = n_limit(self.w)?;
+        let len = self.counts.len();
+        let Some(slot) = self.counts.get_mut(index) else { return index_err(index, len) };
+        match slot.checked_add(copies) {
+            Some(new_count) if new_count <= limit => {
+                *slot = new_count;
                 Ok(())
             }
-            _ => err(ErrorCode::Overflow, format!("multiplicity of {i} exceeds {}-bit width", self.w)),
+            _ => err(ErrorCode::Overflow, format!("multiplicity of {index} exceeds {}-bit width", self.w)),
         }
     }
 
     /// Remove `k` copies of `i`; removing more than present leaves the grain N (`NotInGrain`).
-    pub fn remove(&mut self, i: usize, k: u128) -> KResult<()> {
-        let n = self.counts.len();
-        let Some(c) = self.counts.get_mut(i) else { return index_err(i, n) };
-        match c.checked_sub(k) {
-            Some(v) => {
-                *c = v;
+    pub fn remove(&mut self, index: usize, copies: u128) -> KResult<()> {
+        let len = self.counts.len();
+        let Some(slot) = self.counts.get_mut(index) else { return index_err(index, len) };
+        match slot.checked_sub(copies) {
+            Some(new_count) => {
+                *slot = new_count;
                 Ok(())
             }
-            None => err(ErrorCode::NotInGrain, format!("removing {k} copies of {i} from {c}")),
+            None => err(ErrorCode::NotInGrain, format!("removing {copies} copies of {index} from {slot}")),
         }
     }
 

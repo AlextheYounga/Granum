@@ -585,6 +585,7 @@ fn active_spec() -> SpecMode {
     }
 }
 
+#[allow(dead_code)]
 pub fn spec_v011() -> bool {
     active_spec() != SpecMode::V01
 }
@@ -592,6 +593,7 @@ pub fn spec_v011() -> bool {
 /// `GRANUM_SPEC=0.2`: v0.1.1 plus the v0.2-only rules (closed `certificate`,
 /// required `kind`, required `expect_detail`, name lexical rule and reserved
 /// names, JSON floats are format errors everywhere).
+#[allow(dead_code)]
 pub fn spec_v02() -> bool {
     matches!(active_spec(), SpecMode::V02 | SpecMode::V02R1)
 }
@@ -601,6 +603,7 @@ pub fn spec_v02() -> bool {
 /// invariant lists of inline objects, `source` objects, `step {map}`).
 /// `0.2-r1` keeps only the first-round v0.2 rules, so the v0.1.1 r2 suites can
 /// still be run under them.
+#[allow(dead_code)]
 pub fn spec_v02_shapes() -> bool {
     active_spec() == SpecMode::V02
 }
@@ -738,6 +741,7 @@ fn closed_invariant(i: &J) -> Result<(), String> {
 
 /// v0.1.1 §4.1 closed schema: an unknown field in one of the fully defined
 /// objects is a format error. All other objects (and entry metadata) are open.
+#[allow(dead_code)]
 pub fn closed_objects(c: &J) -> Result<(), String> {
     if spec_v02_shapes() && c.get("method").map(J::str) == Some("compute") {
         const COMPUTE_KEYS: &[&str] = &[
@@ -1183,6 +1187,7 @@ fn v02_shapes(c: &J, m: &str) -> Result<(), String> {
 
 /// v0.2 envelope rules for a suite entry: `kind` required, closed list, and
 /// `rejection` ⇒ `check.method = reject`. Other metadata stays non-semantic.
+#[allow(dead_code)]
 pub fn v02_envelope(e: &J) -> Result<(), String> {
     if !spec_v02() {
         return Ok(());
@@ -1202,6 +1207,7 @@ pub fn v02_envelope(e: &J) -> Result<(), String> {
 }
 
 /// v0.2: `source` is a list of `{ref, where}` objects, not pairs.
+#[allow(dead_code)]
 pub fn source_objects(src: Option<&J>) -> Result<(), String> {
     for s in src.map(J::arr).unwrap_or(&[]) {
         if !matches!(s, J::Obj(_)) {
@@ -1219,6 +1225,7 @@ pub fn source_objects(src: Option<&J>) -> Result<(), String> {
 pub const CONSTRUCT_RULES: [&str; 3] = ["rel", "refl_rel", "refl_closure"];
 
 /// Kind produced by a construct layer.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CKind {
     /// unsealed relation (rule): fits any slot, sealed there
@@ -1230,6 +1237,7 @@ pub enum CKind {
 }
 
 /// Why a construct's kind check did not produce a kind.
+#[allow(dead_code)]
 #[derive(Debug)]
 pub enum ConstructErr {
     /// KindMismatch, detail names the failing layer (path).
@@ -1257,6 +1265,7 @@ fn kind_mismatch(path: &str, want: CKind, got: CKind) -> ConstructErr {
 /// perm2d builds a StrictOrder, a rule an unsealed Rel, `to_strict` takes an
 /// Order, `to_reflexive` takes a StrictOrder (a Rel is neither). `path` names
 /// this layer (e.g. `construct`); an argument is `<path>.<ctor>.arg`.
+#[allow(dead_code)]
 pub fn construct_kind(k: &J, path: &str) -> Result<CKind, ConstructErr> {
     if k.get("perm2d").is_some() {
         return Ok(CKind::Strict);
@@ -1285,6 +1294,7 @@ pub fn construct_kind(k: &J, path: &str) -> Result<CKind, ConstructErr> {
 
 /// Slot check (after the construct's own layers): a construct in a slot of kind
 /// `strict` must produce that kind, or an unsealed Rel (sealed by the slot).
+#[allow(dead_code)]
 pub fn slot_kind(k: &J, path: &str, slot: &str, strict: bool) -> Result<(), ConstructErr> {
     let want = if strict { CKind::Strict } else { CKind::Order };
     let got = construct_kind(k, path)?;
@@ -1295,6 +1305,7 @@ pub fn slot_kind(k: &J, path: &str, slot: &str, strict: bool) -> Result<(), Cons
 }
 
 /// A built construct value.
+#[allow(dead_code)]
 pub enum Built {
     /// unsealed relation
     Rel(crate::Rel),
@@ -1322,6 +1333,7 @@ fn located(path: &str, mut e: crate::KernelError) -> crate::KernelError {
 /// `constructor_layer` pattern write them: `order.R` → `construct`,
 /// `conv_pair.P` → `construct.P`, `conv_pair.S` → `construct.S`,
 /// `order.strict_form` → `strict_form.construct`.
+#[allow(dead_code)]
 pub fn construct_root(slot: &str) -> String {
     match slot.split_once('.') {
         Some(("conv_pair", x)) => format!("construct.{x}"),
@@ -1334,6 +1346,7 @@ pub fn construct_root(slot: &str) -> String {
 /// this layer's A1 path (e.g. `construct`, `construct.P`, `strict_form.construct`).
 /// Only a KindMismatch carries a path (`<path>.to_strict.arg…`); other errors
 /// (CertificateInvalid[perm], …) keep the bare spec 4.2 tag and their text (A4.6).
+#[allow(dead_code)]
 pub fn construct_build(k: &J, path: &str) -> crate::KResult<Built> {
     use crate::{Order2D, Perm, Rel};
     let ints = |j: &J| -> Vec<usize> {
@@ -1373,6 +1386,7 @@ pub fn construct_build(k: &J, path: &str) -> crate::KResult<Built> {
 }
 
 /// A sealed slot value.
+#[allow(dead_code)]
 pub enum Sealed {
     /// reflexive slot
     Order(crate::Order),
@@ -1408,6 +1422,7 @@ fn bit_matrix(m: &J) -> Result<crate::Rel, SlotErr> {
 /// sealed by the slot's certificate (POCert/SPOCert). The construct's layers
 /// are rooted at [`construct_root`]; a kind failure of the outermost result
 /// names the slot. Certificate failures carry no path (A4.6).
+#[allow(dead_code)]
 pub fn fill_slot(lit: Option<&J>, k: Option<&J>, strict: bool, slot: &str) -> Result<Sealed, SlotErr> {
     precheck_slot(lit, k, strict, slot)?;
     let rel = match (lit, k) {
@@ -1428,6 +1443,7 @@ pub fn fill_slot(lit: Option<&J>, k: Option<&J>, strict: bool, slot: &str) -> Re
 
 /// Kind check of one slot only (no building), so a claim can check the kinds of
 /// all its slots before any certificate runs.
+#[allow(dead_code)]
 pub fn precheck_slot(lit: Option<&J>, k: Option<&J>, strict: bool, slot: &str) -> Result<(), SlotErr> {
     if let (None, Some(k)) = (lit, k) {
         slot_kind(k, &construct_root(slot), slot, strict).map_err(|e| match e {
@@ -1439,6 +1455,7 @@ pub fn precheck_slot(lit: Option<&J>, k: Option<&J>, strict: bool, slot: &str) -
 }
 
 /// Errors from [`fill_slot`].
+#[allow(dead_code)]
 #[derive(Debug)]
 pub enum SlotErr {
     /// a kernel error (KindMismatch, CertificateInvalid, ...)
@@ -1458,6 +1475,7 @@ impl From<crate::KernelError> for SlotErr {
 /// A1 grammar (ADDENDUM A1): `<path> ": " <free text>`, `<path>` = one or more
 /// `.`-separated segments `[A-Za-z][A-Za-z0-9_]*`. Returns the segments and the
 /// (non-semantic) text, or None if `d` is not in the grammar.
+#[allow(dead_code)]
 pub fn a1_parse(d: &str) -> Option<(Vec<&str>, &str)> {
     let (path, text) = d.split_once(": ")?;
     let seg_ok = |s: &&str| {
@@ -1471,6 +1489,7 @@ pub fn a1_parse(d: &str) -> Option<(Vec<&str>, &str)> {
 /// Is this path in the schema's `constructor_layer` (KindMismatch) grammar,
 /// segment-wise? `order.R | order.strict_form | conv_pair.(P|S) |
 /// (strict_form.)?construct(.(P|S))?(.(to_strict|to_reflexive).arg)+`.
+#[allow(dead_code)]
 pub fn is_layer_path(segs: &[&str]) -> bool {
     let layers = |mut r: &[&str]| {
         if r.is_empty() {
@@ -1495,6 +1514,7 @@ pub fn is_layer_path(segs: &[&str]) -> bool {
 
 /// The A1 path a kernel error carries (GRANUM_SPEC=0.2): only a KindMismatch whose
 /// detail parses in the A1 grammar with a `constructor_layer` path (A4.6).
+#[allow(dead_code)]
 pub fn error_path(e: &crate::KernelError) -> Option<Vec<String>> {
     if !spec_v02_shapes() || e.code != crate::ErrorCode::KindMismatch {
         return None;
@@ -1509,6 +1529,7 @@ pub fn error_path(e: &crate::KernelError) -> Option<Vec<String>> {
 /// the text is never compared). Otherwise, and for every other code
 /// (CertificateInvalid, EstimateAsExact, …) and in legacy modes, the bare
 /// spec 4.2 detail tag is compared (`perm`, `trans`, `undetermined`, …).
+#[allow(dead_code)]
 pub fn detail_matches(want: &str, e: &crate::KernelError) -> Result<(), String> {
     if spec_v02_shapes() && e.code == crate::ErrorCode::KindMismatch {
         if let Some((segs, _)) = a1_parse(want) {

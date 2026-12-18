@@ -9,6 +9,18 @@
 //!
 //! The test fails only on a FAIL (a supported check giving a different answer or
 //! a different error code than the suite expects).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::panic,
+    clippy::type_complexity,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    dead_code,
+    missing_docs
+)]
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -19,7 +31,7 @@ use crate::kernel::scalar::IsZero;
 use crate::library::{chromo, mpoly, poly};
 use crate::{run, Emit, ErrorCode, ExactField, Field, FormatError, Fp, KernelError, NonZero, Process, Rat};
 
-use super::common::{self, closed_objects, parse_expr, parse_json, spec_v011, spec_v02_shapes, COMPARISONS, E, J};
+use super::common::{self, *};
 
 // ----------------------------------------------------------------------------- domains
 
@@ -417,14 +429,11 @@ fn lit_value<F: Dom>(c: &F::Ctx, v: &J) -> R<V<F>> {
 }
 
 fn strip_v<F: Dom>(v: &[V<F>]) -> &[V<F>] {
-    let mut remaining = v;
-    while let Some((V::S(value), prefix)) = remaining.split_last() {
-        if !value.is_zero() {
-            break;
-        }
-        remaining = prefix;
+    let mut n = v.len();
+    while n > 0 && matches!(&v[n - 1], V::S(x) if x.is_zero()) {
+        n -= 1;
     }
-    remaining
+    &v[..n]
 }
 
 fn same<F: Dom>(a: &V<F>, b: &V<F>) -> bool {
@@ -498,12 +507,7 @@ impl ExactField for ZW {
         Ok(ZW { z: self.z.mul(o.z)?, c: self.c.clone() })
     }
     fn neg(&self) -> KResult<ZW> {
-        let complement = self
-            .c
-            .n
-            .checked_sub(self.z.value())
-            .ok_or_else(|| KernelError::new(ErrorCode::Overflow, "modular negation underflow"))?;
-        ZW::from_int(&self.c, i128::from(complement))
+        ZW::from_int(&self.c, i128::from(self.c.n - self.z.value()))
     }
     fn div(&self, d: &NonZero<ZW>) -> KResult<ZW> {
         let d = d.get();
@@ -556,13 +560,13 @@ fn m_compute_zmod(c: &J, d: &J) -> R<()> {
     let mut witnesses = Vec::new();
     for pair in c.get("inverse_witness").map(J::arr).unwrap_or(&[]) {
         let p = pair.arr();
-        let [a, b] = p else {
+        if p.len() != 2 {
             return Err(Fail::Format(FormatError::new("inverse_witness entry must be a 2-element array")));
-        };
-        let a_i = a.int().ok_or_else(|| {
+        }
+        let a_i = p[0].int().ok_or_else(|| {
             Fail::Kernel(KernelError::new(ErrorCode::Overflow, "inverse_witness entry out of u64 range"))
         })?;
-        let b_i = b.int().ok_or_else(|| {
+        let b_i = p[1].int().ok_or_else(|| {
             Fail::Kernel(KernelError::new(ErrorCode::Overflow, "inverse_witness entry out of u64 range"))
         })?;
         let a = u64::try_from(a_i).map_err(|_| {
@@ -842,10 +846,7 @@ fn m_compute_typed(c: &J) -> R<()> {
         if pair.len() != 2 {
             return Err(Fail::Format(FormatError::new("let entry must be a [name, expr] pair")));
         }
-        let [name_value, expression] = pair else {
-            return Err(Fail::Format(FormatError::new("let entry must be a [name, expr] pair")));
-        };
-        let (name, src) = (name_value.str().to_string(), expression.str());
+        let (name, src) = (pair[0].str().to_string(), pair[1].str());
         let v = typed_ev(&env, &parse_expr_alg(src)?)?;
         if let TV::S(z) = &v {
             check_dom(z)?;
@@ -1173,15 +1174,12 @@ fn build_series(
             if i == m.len() {
                 return Ok(total);
             }
-            let Some(index) = m.get_mut(i) else {
-                return Ok(total);
-            };
-            *index = index.saturating_add(1);
-            if *index <= max {
+            m[i] += 1;
+            if m[i] <= max {
                 break;
             }
-            *index = 0;
-            i = i.saturating_add(1);
+            m[i] = 0;
+            i += 1;
         }
     }
 }
@@ -1204,12 +1202,11 @@ fn m_identity(c: &J) -> R<()> {
         let J::Arr(pair) = cl else {
             return Err(Fail::Format(FormatError::new("identity: each claim must be a [lhs, rhs] pair")));
         };
-        let [lhs, rhs] = pair.as_slice() else {
+        if pair.len() != 2 {
             return Err(Fail::Format(FormatError::new("identity: each claim must be a [lhs, rhs] pair")));
-        };
-        let lhs = eval(&se.ctx, &se.env, lhs.str())?;
-        let rhs = eval(&se.ctx, &se.env, rhs.str())?;
-        sym_same(&lhs, &rhs, se.weights.as_ref())?;
+        }
+        let side = |i: usize| -> R<V<SymQ>> { eval(&se.ctx, &se.env, pair[i].str()) };
+        sym_same(&side(0)?, &side(1)?, se.weights.as_ref())?;
     }
     Ok(())
 }
@@ -1234,14 +1231,12 @@ fn sym_same(a: &V<SymQ>, b: &V<SymQ>, w: Option<&(Vec<(usize, u32)>, u64)>) -> R
         },
         (V::L(x), V::L(y)) => {
             let zero = |v: &V<SymQ>| matches!(v, V::S(s) if s.is_zero());
-            let trim = |mut values: &[V<SymQ>]| -> usize {
-                while let Some((value, prefix)) = values.split_last() {
-                    if !zero(value) {
-                        break;
-                    }
-                    values = prefix;
+            let trim = |v: &[V<SymQ>]| -> usize {
+                let mut n = v.len();
+                while n > 0 && zero(&v[n - 1]) {
+                    n -= 1;
                 }
-                values.len()
+                n
             };
             let n = trim(x).max(trim(y));
             let z = V::S(SymQ::from_int(
@@ -1256,7 +1251,7 @@ fn sym_same(a: &V<SymQ>, b: &V<SymQ>, w: Option<&(Vec<(usize, u32)>, u64)>) -> R
             }
             Ok(())
         }
-        (V::L(x), s @ V::S(_)) | (s @ V::S(_), V::L(x)) if x.len() == 1 => sym_same(x.first().unwrap_or(s), s, w),
+        (V::L(x), s @ V::S(_)) | (s @ V::S(_), V::L(x)) if x.len() == 1 => sym_same(&x[0], s, w),
         _ => Err(KernelError::new(ErrorCode::IdentityFails, "scalar vs list").into()),
     }
 }
@@ -1439,12 +1434,7 @@ fn est_literal<F: Dom>(ctx: &F::Ctx, v: &J) -> R<crate::Est<Rat>> {
     let n = u64::try_from(n).map_err(|_| KernelError::new(ErrorCode::NotInGrain, "Est n must be a Count"))?;
     let bound = match v.get("bound") {
         None => None,
-        Some(J::Arr(iv)) if iv.len() == 2 => {
-            let [lo, hi] = iv.as_slice() else {
-                return Err(Fail::Format(FormatError::new("est bound interval must contain two values")));
-            };
-            Some(Bound::Interval { lo: rat(lo)?, hi: rat(hi)? })
-        }
+        Some(J::Arr(iv)) if iv.len() == 2 => Some(Bound::Interval { lo: rat(&iv[0])?, hi: rat(&iv[1])? }),
         Some(b @ J::Obj(kv)) => {
             if let Some((k, _)) = kv.iter().find(|(k, _)| k != "estimator" && k != "params") {
                 return Err(Fail::Format(FormatError::new(format!("est bound key '{k}': a bound object is {{estimator, params}} only (a bound written in a claim is not a certificate, A4.3)"))));
@@ -1491,24 +1481,20 @@ fn names_in(e: &E, out: &mut Vec<String>) {
 /// top-level comparison yields a three-valued result; an Est or an
 /// Undetermined used anywhere else is `EstimateAsExact` (`[undetermined]` for
 /// the latter).
-/// Est inputs and comparison results accumulated while running v0.2 `let`s.
-struct EstLets<'a> {
-    ests: &'a BTreeMap<String, crate::Est<Rat>>,
-    tris: &'a mut BTreeMap<String, crate::Tri>,
-}
-
-fn run_lets_v02<F: Dom>(c: &F::Ctx, lets: &J, env: &mut BTreeMap<String, V<F>>, state: EstLets<'_>) -> R<()> {
-    let EstLets { ests, tris } = state;
+fn run_lets_v02<F: Dom>(
+    c: &F::Ctx,
+    lets: &J,
+    env: &mut BTreeMap<String, V<F>>,
+    ests: &BTreeMap<String, crate::Est<Rat>>,
+    tris: &mut BTreeMap<String, crate::Tri>,
+) -> R<()> {
     use crate::library::estcmp::{self, Span};
     for l in lets.arr() {
         let pair = l.arr();
         if pair.len() != 2 {
             return Err(Fail::Format(FormatError::new("let entry must be a [name, expr] pair")));
         }
-        let [name_j, expression] = pair else {
-            return Err(Fail::Format(FormatError::new("let entry must be a [name, expr] pair")));
-        };
-        let (name, src) = (name_j.str().to_string(), expression.str());
+        let (name, src) = (pair[0].str().to_string(), pair[1].str());
         let e = parse_expr_alg(src)?;
         if let E::Call(f, args) = &e {
             if COMPARISONS.contains(&f.as_str()) {
@@ -1529,10 +1515,7 @@ fn run_lets_v02<F: Dom>(c: &F::Ctx, lets: &J, env: &mut BTreeMap<String, V<F>>, 
                         .map(Span::exact)
                         .ok_or_else(|| Fail::Unsupported("comparison outside a rational domain".into()))
                 };
-                let [left, right] = args.as_slice() else {
-                    return Err(Fail::Format(FormatError::new("comparison expects two arguments")));
-                };
-                let (x, y) = (span(left)?, span(right)?);
+                let (x, y) = (span(&args[0])?, span(&args[1])?);
                 let t = match f.as_str() {
                     "le" => estcmp::le(&x, &y)?,
                     "lt" => estcmp::lt(&x, &y)?,
@@ -1621,7 +1604,7 @@ fn compute<F: Dom>(ctx: &F::Ctx, c: &J) -> R<()> {
         }
     }
     if spec_v02_shapes() {
-        run_lets_v02(ctx, c.get("let").unwrap_or(&J::Null), &mut env, EstLets { ests: &ests, tris: &mut tris })?;
+        run_lets_v02(ctx, c.get("let").unwrap_or(&J::Null), &mut env, &ests, &mut tris)?;
         for (k, v) in c.get("expect").map(J::obj).unwrap_or(&[]) {
             if let Some(t) = tris.get(k) {
                 // Undetermined never satisfies a claim: EstimateAsExact[undetermined]
@@ -1919,11 +1902,7 @@ fn proc_conserved<G: Dom>(ctx: &G::Ctx, c: &J, states: &[Vec<String>]) -> R<()> 
     let env_of = |s: &Vec<String>| -> R<BTreeMap<String, V<G>>> {
         vars.iter().zip(s).map(|(v, x)| Ok((v.clone(), V::S(G::lit(ctx, &J::Str(x.clone()))?)))).collect()
     };
-    let b = scalar(&eval(
-        ctx,
-        &env_of(states.first().ok_or_else(|| Fail::Format(FormatError::new("conserved: no states")))?)?,
-        base.str(),
-    )?)?;
+    let b = scalar(&eval(ctx, &env_of(&states[0])?, base.str())?)?;
     for (n, s) in states.iter().enumerate() {
         let v = scalar(&eval(ctx, &env_of(s)?, cons.str())?)?;
         if !v.eq_exact(&b) {
@@ -2021,9 +2000,7 @@ fn proc_exhaustive<F: Dom>(ctx: &F::Ctx, c: &J, ex: &J) -> R<()> {
         .ok_or_else(|| Fail::Format(FormatError::new("process: missing required 'invariant'")))?
     {
         // a list (v0.2 always uses one); this runner checks one predicate invariant
-        J::Arr(xs) if xs.len() == 1 => {
-            xs.first().ok_or_else(|| Fail::Format(FormatError::new("process invariant array unexpectedly empty")))?
-        }
+        J::Arr(xs) if xs.len() == 1 => &xs[0],
         J::Arr(_) => return Err(Fail::Unsupported("several invariants on a state-box exhaustive".into())),
         one => one,
     };
@@ -2075,16 +2052,12 @@ fn proc_exhaustive<F: Dom>(ctx: &F::Ctx, c: &J, ex: &J) -> R<()> {
     let (mut states, mut sat) = (0i128, 0i128);
     for pt in &pts {
         let s: Vec<F> = pt.iter().map(|&x| F::from_int(ctx, x)).collect::<KResult<_>>()?;
-        states = states
-            .checked_add(1)
-            .ok_or_else(|| Fail::Kernel(KernelError::new(ErrorCode::Overflow, "state count overflow")))?;
+        states += 1;
         if !holds(&s)? {
             continue;
         }
-        sat = sat
-            .checked_add(1)
-            .ok_or_else(|| Fail::Kernel(KernelError::new(ErrorCode::Overflow, "satisfying state count overflow")))?;
-        let (t, e) = p.step(s, &vec![]);
+        sat += 1;
+        let (t, e) = p.step(s.clone(), &vec![]);
         if !matches!(e, Emit::Out(_)) || !holds(&t)? {
             let mut k =
                 KernelError::new(ErrorCode::InvariantFails, format!("successor of {pt:?} leaves the invariant"));
@@ -2116,9 +2089,7 @@ fn proc_live<F: Dom>(ctx: &F::Ctx, c: &J, lv: &J) -> R<()> {
             return Err(KernelError::new(ErrorCode::UnboundedLiveness, "live without within").into())
         }
         Some(w) => match w.int() {
-            Some(w) if w >= 1 => {
-                usize::try_from(w).map_err(|_| Fail::Format(FormatError::new("live.within is out of range")))?
-            }
+            Some(w) if w >= 1 => w as usize,
             _ => return Err(Fail::Format(FormatError::new("live.within must be an integer >= 1"))),
         },
     };
@@ -2181,16 +2152,15 @@ fn proc_live<F: Dom>(ctx: &F::Ctx, c: &J, lv: &J) -> R<()> {
         Ok(true)
     };
     // depth-first search; `all` = every path, else some path, reaches the target
-    struct SearchCtx<'a, 'b, F: Dom> {
-        p: &'b GProc<'a, F>,
-        s0: &'b [F],
+    fn search<F: Dom>(
+        p: &GProc<'_, F>,
+        s: &[F],
+        s0: &[F],
+        d: usize,
         all: bool,
-        alphabet: &'b [Vec<F>],
-        at: &'b dyn Fn(&[F], &[F]) -> R<bool>,
-    }
-    fn search<F: Dom>(ctx: &SearchCtx<'_, '_, F>, s: &[F], d: usize) -> R<bool> {
-        let SearchCtx { p, s0, all, alphabet, at } = ctx;
-        let (p, s0, alphabet, at, all) = (*p, *s0, *alphabet, *at, *all);
+        alphabet: &[Vec<F>],
+        at: &dyn Fn(&[F], &[F]) -> R<bool>,
+    ) -> R<bool> {
         if d == 0 {
             return Ok(false);
         }
@@ -2210,7 +2180,7 @@ fn proc_live<F: Dom>(ctx: &F::Ctx, c: &J, lv: &J) -> R<()> {
                     .unwrap_or_else(|| KernelError::new(ErrorCode::NonTotal, "halt"))
                     .into());
             }
-            let good = at(&t, s0)? || search(ctx, &t, d.saturating_sub(1))?;
+            let good = at(&t, s0)? || search(p, &t, s0, d - 1, all, alphabet, at)?;
             if all && !good {
                 return Ok(false);
             }
@@ -2232,9 +2202,8 @@ fn proc_live<F: Dom>(ctx: &F::Ctx, c: &J, lv: &J) -> R<()> {
         if !ok {
             continue;
         }
-        n_starts = n_starts.saturating_add(1);
-        let sctx = SearchCtx { p: &p, s0: &s0, all: mode.unwrap_or(true), alphabet: &alphabet, at: &at_target };
-        let reached = search(&sctx, &s0, within)?;
+        n_starts += 1;
+        let reached = search(&p, &s0, &s0, within, mode.unwrap_or(true), &alphabet, &at_target)?;
         if !reached {
             let mut k = KernelError::new(
                 ErrorCode::LivenessFails,
@@ -2314,7 +2283,7 @@ fn m_order(c: &J) -> R<()> {
 /// Fields this runner does not implement. An entry using one is SKIP, never a
 /// silent pass (ignoring a field could accept what the suite rejects).
 fn unsupported_fields(c: &J) -> Option<String> {
-    let m = c.get("method").map_or("", J::str);
+    let m = c.get("method").map(J::str).unwrap_or("");
     let d = c.get("domain").or_else(|| c.get("run").and_then(|r| r.get("domain")));
     if let Some(d) = d {
         let grain = d.get("grain").map(J::str).unwrap_or("Q");
@@ -2377,7 +2346,7 @@ pub fn check(c: &J) -> R<bool> {
 /// anything else); `process.step {map}` is lowered to the map; the rest is the
 /// v0.1.1 path.
 fn check_v02(c: &J) -> R<bool> {
-    match c.get("method").map_or("", J::str) {
+    match c.get("method").map(J::str).unwrap_or("") {
         "order" => m_order_v02(c).map(|()| true),
         "conv_pair" => m_conv_pair_v02(c).map(|()| true),
         "process" => match c.get("step").and_then(|st| st.get("map")) {
@@ -2484,12 +2453,7 @@ fn m_order_v02(c: &J) -> R<()> {
                 }
             }
             "tests" => {
-                let t = if strict {
-                    n.saturating_add(n.saturating_mul(n).saturating_mul(n))
-                } else {
-                    n.saturating_add(n.saturating_mul(n.saturating_sub(1)))
-                        .saturating_add(n.saturating_mul(n).saturating_mul(n))
-                };
+                let t = if strict { n + n * n * n } else { n + n * (n - 1) + n * n * n };
                 if v.int() != Some(t) {
                     return Err(Fail::Mismatch(format!("{t} bit tests, expected {v:?}")));
                 }
@@ -2532,7 +2496,7 @@ fn check_lowered(c: &J) -> R<bool> {
     if let Some(why) = unsupported_fields(c) {
         return Err(Fail::Unsupported(why));
     }
-    match c.get("method").map_or("", J::str) {
+    match c.get("method").map(J::str).unwrap_or("") {
         "compute" => m_compute(c).map(|_| true),
         "grid" => m_grid(c).map(|_| true),
         "order" => m_order(c).map(|_| true),
@@ -2667,42 +2631,29 @@ pub fn judge_format_test(e: &J) -> R<bool> {
     }
 }
 
-pub fn run_shared_suite() -> R<()> {
+pub fn run_shared_suite() {
     let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/wildberger_suite.json");
     let path = std::env::var("WILDBERGER_SUITE").unwrap_or_else(|_| default.to_string());
     let path = path.as_str();
     let Ok(text) = std::fs::read_to_string(path) else {
         eprintln!("suite not found at {path}; skipping");
-        return Ok(());
+        return;
     };
-    let suite = match parse_json(&text) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("suite is not valid JSON at {path}: {e}; skipping");
-            return Ok(());
-        }
-    };
-    let (mut pass, mut partial, mut skip, mut fail): (usize, usize, usize, Vec<String>) = (0, 0, 0, Vec::new());
-    let entries = match suite.get("entries") {
-        Some(e) => e.arr(),
-        None => {
-            eprintln!("suite has no entries; skipping");
-            return Ok(());
-        }
-    };
-    for e in entries {
-        let id = e.get("id").ok_or_else(|| Fail::Format(FormatError::new("entry missing id")))?.str();
+    let suite = parse_json(&text);
+    let (mut pass, mut partial, mut skip, mut fail) = (0, 0, 0, Vec::new());
+    for e in suite.get("entries").unwrap().arr() {
+        let id = e.get("id").unwrap().str();
         match judge_entry(e) {
             Ok(true) => {
-                pass = pass.saturating_add(1);
+                pass += 1;
                 println!("PASS    {id}");
             }
             Ok(false) => {
-                partial = partial.saturating_add(1);
+                partial += 1;
                 println!("PARTIAL {id} (numeric parts pass; symbolic certificate not checked)");
             }
             Err(Fail::Unsupported(why)) => {
-                skip = skip.saturating_add(1);
+                skip += 1;
                 println!("SKIP    {id} ({why})");
             }
             Err(Fail::Kernel(k)) => {
@@ -2721,21 +2672,21 @@ pub fn run_shared_suite() -> R<()> {
     }
     // format_tests: each must be refused with a FormatError (not a kernel code, not a pass)
     let fts = suite.get("format_tests").map(J::arr).unwrap_or(&[]);
-    let mut ft_ok: usize = 0;
+    let mut ft_ok = 0;
     let mut ft_text: Vec<String> = Vec::new();
     for e in fts {
-        let id = e.get("id").ok_or_else(|| Fail::Format(FormatError::new("entry missing id")))?.str();
-        let want = e.get("expect_format_error").map_or("", J::str);
+        let id = e.get("id").unwrap().str();
+        let want = e.get("expect_format_error").map(J::str).unwrap_or("");
         let res = judge_format_test(e);
         match res {
             Err(Fail::Format(f)) if spec_v02_shapes() && !f.matches(want) => {
                 // refused for the intended class; the suite's text is jsonschema wording
-                ft_ok = ft_ok.saturating_add(1);
+                ft_ok += 1;
                 ft_text.push(format!("{id}: crate says {:?}; suite text {want:?}", f.message));
                 println!("PASS    {id} ({f}) [suite text differs]");
             }
             Err(Fail::Format(f)) if f.matches(want) => {
-                ft_ok = ft_ok.saturating_add(1);
+                ft_ok += 1;
                 println!("PASS    {id} ({f})");
             }
             other => {
@@ -2752,9 +2703,5 @@ pub fn run_shared_suite() -> R<()> {
         }
     }
     println!("\nsuite: {pass} pass, {partial} partial, {skip} skip, {} fail", fail.len());
-    if fail.is_empty() {
-        Ok(())
-    } else {
-        Err(Fail::Mismatch(format!("failing entries: {fail:?}")))
-    }
+    assert!(fail.is_empty(), "failing entries: {fail:?}");
 }

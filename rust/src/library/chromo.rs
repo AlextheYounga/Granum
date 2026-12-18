@@ -252,19 +252,19 @@ pub fn sline_g<F: ExactField>(l1: &[F], l2: &[F]) -> KResult<F> {
     sline(Colour::G, l1, l2)
 }
 
-/// Projective spread between planes `wu` and `wv` for a symmetric form `M` (suite `projS`).
-pub fn projS<F: ExactField>(m: &[Vec<F>], w: &[F], u: &[F], v: &[F]) -> KResult<F> {
-    let d = |x: &[F], y: &[F]| dot(Form::Matrix(m), x, y);
-    let (aw, au, av) = (d(w, w)?, d(u, u)?, d(v, v)?);
-    let (buv, buw, bvw) = (d(u, v)?, d(u, w)?, d(v, w)?);
+/// Projective spread between planes `base·first` and `base·second` for a symmetric form `M` (suite `projS`).
+pub fn projS<F: ExactField>(matrix: &[Vec<F>], base: &[F], first: &[F], second: &[F]) -> KResult<F> {
+    let bilinear = |lhs: &[F], rhs: &[F]| dot(Form::Matrix(matrix), lhs, rhs);
+    let (aw, au, av) = (bilinear(base, base)?, bilinear(first, first)?, bilinear(second, second)?);
+    let (buv, buw, bvw) = (bilinear(first, second)?, bilinear(first, base)?, bilinear(second, base)?);
     let d1 = au.mul(&aw)?.sub(&buw.mul(&buw)?)?;
     let d2 = av.mul(&aw)?.sub(&bvw.mul(&bvw)?)?;
     if d1.is_zero() || d2.is_zero() {
         return err(ErrorCode::NullLine, "null projective line");
     }
-    let n = aw.mul(&buv)?.sub(&buw.mul(&bvw)?)?;
+    let numerator = aw.mul(&buv)?.sub(&buw.mul(&bvw)?)?;
     let den = nonzero(d1.mul(&d2)?, ErrorCode::NullLine, "null product")?;
-    one(w)?.sub(&n.mul(&n)?.div(&den).map_err(|e| as_null(e, ErrorCode::NullLine))?)
+    one(base)?.sub(&numerator.mul(&numerator)?.div(&den).map_err(|e| as_null(e, ErrorCode::NullLine))?)
 }
 
 #[cfg(test)]
