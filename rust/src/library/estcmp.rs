@@ -1,4 +1,4 @@
-//! Est comparisons (v0.2 ruling, the kernel): one comparison path for exact values and
+//! Est comparisons (v0.2): one comparison path for exact values and
 //! estimates. Each side is a centre `c` and a squared half-width `h²` (both
 //! exact rationals); an exact value has `h² = 0`; an interval `[lo, hi]` has
 //! `c = (lo+hi)/2`, `h² = ((hi−lo)/2)²`.

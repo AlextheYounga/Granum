@@ -104,6 +104,9 @@ impl MSet {
     pub fn sum(&self, o: &MSet) -> KResult<MSet> {
         self.same(o)?;
         let w = self.w.max(o.w).saturating_add(1);
+        if w > MAX_WIDTH {
+            return Err(super::error::overflow("multiset sum width exceeds MAX_WIDTH"));
+        }
         let counts = self
             .counts
             .iter()

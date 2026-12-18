@@ -385,6 +385,9 @@ pub fn nz_derive<F: ExactField>(e: &Poly<F>, dom: NzDomain, hyps: &[Poly<F>], ce
     if e.is_zero_poly() {
         return err(ErrorCode::DivisionByZero, "divisor is identically zero");
     }
+    if hyps.iter().any(Poly::is_zero_poly) {
+        return err(ErrorCode::DivisionByZero, "nonzero hypothesis is identically zero");
+    }
     let integral = dom.integral();
     let mut known: Vec<Poly<F>> = hyps.to_vec();
     if integral {
@@ -498,9 +501,17 @@ pub struct SosCert<F: ExactField> {
     pub uses_hypotheses: Vec<RatFn<F>>,
 }
 
-/// Does `m` have a positive constant term (so `m ≥ c > 0` when `m` is an SOS)?
-fn has_positive_constant<F: ExactField + Positive>(m: &RatFn<F>) -> bool {
-    m.as_poly().and_then(|p| p.terms.get(&Vec::new()).map(Positive::positive)).unwrap_or(false)
+/// Does `cert` certify `m ≥ c > 0` unconditionally via an explicit positive constant
+/// square in `multiplier_sos` (or `m` itself being a positive constant when `multiplier_sos`
+/// is `None`)? Checking only the expanded constant coefficient of `m` is unsound because
+/// `(x - 1)² = x² - 2x + 1` has constant term `+1` yet vanishes at `x = 1`.
+fn has_explicit_positive_constant<F: ExactField + Positive>(cert: &SosCert<F>) -> bool {
+    match &cert.multiplier_sos {
+        Some(ms) => ms.terms.iter().any(|(c, s)| {
+            c.positive() && s.as_poly().and_then(Poly::as_constant).is_some_and(|k| !k.is_zero())
+        }),
+        None => cert.multiplier.as_poly().and_then(Poly::as_constant).is_some_and(|c| c.positive()),
+    }
 }
 
 /// `sos`: check `cert` proves `target ≥ 0`.
@@ -508,8 +519,9 @@ fn has_positive_constant<F: ExactField + Positive>(m: &RatFn<F>) -> bool {
 /// certificate identity is `CertificateInvalid[ident]`.
 ///
 /// `declared_nonzero` are the claim's `nonzero` hypotheses; `uses_hypotheses`
-/// must be drawn from them, and must be non-empty when the multiplier has no
-/// positive constant term (else `CertificateInvalid[sos]`).
+/// must be drawn from them, and when the multiplier has no explicit positive
+/// constant square, `uses_hypotheses` must derive `m ≠ 0` (either on `m`
+/// directly or on a positive-weight square in `multiplier_sos`).
 pub fn sos_check<F: ExactField + Positive + fmt::Display>(
     target: &RatFn<F>,
     cert: &SosCert<F>,
@@ -522,9 +534,6 @@ pub fn sos_check<F: ExactField + Positive + fmt::Display>(
             return cert_err(CertDetail::Sos, format!("uses_hypotheses entry {u} is not a declared nonzero hypothesis"));
         }
     }
-    if !has_positive_constant(m) && cert.uses_hypotheses.is_empty() {
-        return cert_err(CertDetail::Sos, "multiplier has no positive constant term: uses_hypotheses is required");
-    }
     match &cert.multiplier_sos {
         Some(ms) => {
             if !m.eq_exact(&ms.value(&ctx)?) {
@@ -535,6 +544,21 @@ pub fn sos_check<F: ExactField + Positive + fmt::Display>(
             Some(c) if c.positive() => {}
             _ => return cert_err(CertDetail::Sos, "multiplier positivity not certified"),
         },
+    }
+    if !has_explicit_positive_constant(cert) {
+        if cert.uses_hypotheses.is_empty() {
+            return cert_err(CertDetail::Sos, "multiplier has no explicit positive constant square: uses_hypotheses is required");
+        }
+        let used_polys: Vec<Poly<F>> = cert.uses_hypotheses.iter().map(|u| u.num().clone()).collect();
+        let m_derived = nz_derive(m.num(), NzDomain::Q, &used_polys, &[]).is_ok();
+        let sq_derived = cert.multiplier_sos.as_ref().is_some_and(|ms| {
+            ms.terms
+                .iter()
+                .any(|(c, s)| c.positive() && nz_derive(s.num(), NzDomain::Q, &used_polys, &[]).is_ok())
+        });
+        if !m_derived && !sq_derived {
+            return cert_err(CertDetail::Sos, "uses_hypotheses does not derive multiplier ≠ 0");
+        }
     }
     if m.is_zero() {
         return cert_err(CertDetail::Sos, "multiplier identically zero");
@@ -791,5 +815,49 @@ mod tests {
         assert_eq!(e.code, grid);
         assert_eq!(e.counterexample, Some(vec![-2, 0]));
         assert_eq!(grid.to_string(), "CertificateInvalid[grid]");
+    }
+
+    #[test]
+    fn nz_derive_rejects_zero_hypothesis() {
+        let x = Poly::<Rat>::var(&(), 0).unwrap();
+        let z = Poly::<Rat>::zero(&());
+        assert_eq!(nz_derive(&x, NzDomain::Q, &[z], &[]).unwrap_err().code, ErrorCode::DivisionByZero);
+    }
+
+    #[test]
+    fn sos_rejects_vanishing_multiplier_and_unrelated_hypotheses() {
+        let x = RatFn::poly(Poly::<Rat>::var(&(), 0).unwrap()).unwrap();
+        let a = RatFn::poly(Poly::<Rat>::var(&(), 1).unwrap()).unwrap();
+        let one = RatFn::from_int(&(), 1).unwrap();
+        let xm1 = x.sub(&one).unwrap();
+        let m = xm1.mul(&xm1).unwrap(); // (x - 1)^2 = x^2 - 2x + 1 (constant term +1, but vanishes at x = 1)
+        let target = one.div(&NonZero::new(m.clone()).unwrap()).unwrap();
+
+        let cert_uncond = SosCert {
+            multiplier: m.clone(),
+            multiplier_sos: Some(Sos { terms: vec![(Rat::from_int(1), xm1.clone())] }),
+            squares: Sos { terms: vec![(Rat::from_int(1), one.clone())] },
+            constraints: vec![],
+            uses_hypotheses: vec![],
+        };
+        assert_eq!(sos_check(&target, &cert_uncond, &[]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Sos));
+
+        let cert_unrel = SosCert {
+            multiplier: m.clone(),
+            multiplier_sos: Some(Sos { terms: vec![(Rat::from_int(1), xm1.clone())] }),
+            squares: Sos { terms: vec![(Rat::from_int(1), one.clone())] },
+            constraints: vec![],
+            uses_hypotheses: vec![a.clone()],
+        };
+        assert_eq!(sos_check(&target, &cert_unrel, &[a]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Sos));
+
+        let cert_ok = SosCert {
+            multiplier: m,
+            multiplier_sos: Some(Sos { terms: vec![(Rat::from_int(1), xm1.clone())] }),
+            squares: Sos { terms: vec![(Rat::from_int(1), one)] },
+            constraints: vec![],
+            uses_hypotheses: vec![xm1.clone()],
+        };
+        assert!(sos_check(&target, &cert_ok, &[xm1]).is_ok());
     }
 }

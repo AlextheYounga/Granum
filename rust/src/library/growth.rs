@@ -422,18 +422,19 @@ pub fn is_2d(p: &Order) -> KResult<bool> {
         let ext = (0..n).all(|x| (0..n).all(|y| !(x != y && p.le(x, y).unwrap_or(false)) || at(&pos, x) < at(&pos, y)));
         if ext {
             // τ: x before y iff x < y, or x ∥ y and σ puts y before x.
-            let mut t: Vec<usize> = (0..n).collect();
-            let before = |x: usize, y: usize| -> bool {
+            let before = |x: usize, y: usize| {
                 p.le(x, y).unwrap_or(false) || (!p.le(y, x).unwrap_or(false) && at(&pos, y) < at(&pos, x))
             };
-            t.sort_by(|&x, &y| if x == y { std::cmp::Ordering::Equal } else if before(x, y) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater });
-            let mut tr = vec![0usize; n];
-            for (i, &e) in t.iter().enumerate() {
-                if let Some(v) = tr.get_mut(e) {
-                    *v = i;
+            let tr: Vec<usize> = (0..n)
+                .map(|x| (0..n).filter(|&y| y != x && before(y, x)).count())
+                .collect();
+            let Ok(tr_perm) = Perm::new(tr) else {
+                if !next_perm(&mut seq) {
+                    return Ok(false);
                 }
-            }
-            let o = Order2D::new(Perm::new(pos.clone())?, Perm::new(tr)?)?.to_order()?;
+                continue;
+            };
+            let o = Order2D::new(Perm::new(pos.clone())?, tr_perm)?.to_order()?;
             if o.relation() == p.relation() {
                 return Ok(true);
             }
@@ -528,5 +529,18 @@ mod tests {
         let p = Rat::ratio(1, 2).unwrap();
         let total = measure(&Dynamics::Percolation(p), 3).unwrap().iter().try_fold(Rat::ZERO, |a, (_, w)| a.add(*w)).unwrap();
         assert_eq!(total, Rat::ONE);
+    }
+
+    #[test]
+    fn is_2d_three_crown_returns_false_without_panicking() {
+        let mut mat = vec![vec![false; 6]; 6];
+        for i in 0..6 {
+            mat[i][i] = true;
+        }
+        for &(a, b) in &[(0, 4), (0, 5), (1, 3), (1, 5), (2, 3), (2, 4)] {
+            mat[a][b] = true;
+        }
+        let o = Order::order(crate::kernel::relation::Rel::from_matrix(&mat).unwrap()).unwrap();
+        assert_eq!(is_2d(&o).unwrap(), false);
     }
 }

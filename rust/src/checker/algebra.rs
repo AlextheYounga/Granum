@@ -1,4 +1,4 @@
-//! Conformance runner: checks `ul_kernel` against the algebra shared suite
+//! Conformance runner: checks `ul_kernel` against the shared algebra suite
 //! (`../tests/wildberger_suite.json`, read-only).
 //!
 //! Supported methods: `compute`, `grid`, `process` (bounded numeric runs, via
@@ -244,10 +244,16 @@ fn vec_bin<F: Dom>(op: char, a: &V<F>, b: &V<F>) -> R<V<F>> {
     match (op, a, b) {
         ('+', V::L(_), V::L(_)) => {
             let (x, y) = (flat(a)?, flat(b)?);
+            if x.len() != y.len() {
+                return Err(KernelError::new(ErrorCode::WidthMismatch, format!("vector length mismatch: {} vs {}", x.len(), y.len())).into());
+            }
             Ok(vecv(x.iter().zip(&y).map(|(p, q)| p.add(q)).collect::<KResult<_>>()?))
         }
         ('-', V::L(_), V::L(_)) => {
             let (x, y) = (flat(a)?, flat(b)?);
+            if x.len() != y.len() {
+                return Err(KernelError::new(ErrorCode::WidthMismatch, format!("vector length mismatch: {} vs {}", x.len(), y.len())).into());
+            }
             Ok(vecv(x.iter().zip(&y).map(|(p, q)| p.sub(q)).collect::<KResult<_>>()?))
         }
         ('*', V::S(s), V::L(_)) | ('*', V::L(_), V::S(s)) => {
@@ -365,7 +371,13 @@ impl<F: Dom> Ev<'_, F> {
 }
 
 fn eval<F: Dom>(c: &F::Ctx, env: &BTreeMap<String, V<F>>, src: &str) -> R<V<F>> {
-    let e = parse_expr(src).map_err(Fail::Mismatch)?;
+    let e = parse_expr(src).map_err(|msg| {
+        if msg.contains("decimal/float literal") {
+            Fail::Kernel(KernelError::new(ErrorCode::FloatLiteral, msg))
+        } else {
+            Fail::Mismatch(msg)
+        }
+    })?;
     Ev { c, env }.ev(&e)
 }
 
@@ -891,6 +903,9 @@ fn build_series(ctx: &Rc<SymCtx>, env: &BTreeMap<String, V<SymQ>>, sj: &J, w: Op
 /// `identity`: each claim `[lhs, rhs]` holds as rational functions over Q (or,
 /// with `truncate`, as polynomials up to the weighted degree bound).
 fn m_identity(c: &J) -> R<()> {
+    if c.get("field_p").is_some() {
+        return Err(Fail::Unsupported("field_p on identity not yet supported".into()));
+    }
     let se = sym_env(c)?;
     for cl in c.get("claims").unwrap().arr() {
         let side = |i: usize| -> R<V<SymQ>> { eval(&se.ctx, &se.env, cl.arr()[i].str()) };
@@ -1580,7 +1595,11 @@ fn proc_live<F: Dom>(ctx: &F::Ctx, c: &J, lv: &J) -> R<()> {
             return Ok(false);
         }
         for i in alphabet {
-            let (t, e) = p.step(s.to_vec(), i);
+            let sv = s.to_vec();
+            if !p.precondition(&sv, i) {
+                continue;
+            }
+            let (t, e) = p.step(sv, i);
             if !matches!(e, Emit::Out(_)) {
                 return Err(p.last_error.borrow_mut().take().unwrap_or_else(|| KernelError::new(ErrorCode::NonTotal, "halt")).into());
             }

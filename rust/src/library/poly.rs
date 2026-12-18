@@ -129,6 +129,9 @@ pub fn sinv<F: ExactField>(ctx: &F::Ctx, p: &[F], n: usize) -> KResult<Vec<F>> {
         return bad();
     }
     let Some(p1) = p.get(1).cloned().and_then(NonZero::new) else { return bad() };
+    if n <= 1 {
+        return Ok(Vec::new());
+    }
     let one = F::from_int(ctx, 1)?;
     let mut q = vec![F::from_int(ctx, 0)?, one.div(&p1)?];
     for k in 2..n {

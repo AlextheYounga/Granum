@@ -69,6 +69,9 @@ pub fn path(a: &Pt, b: &Pt) -> KResult<Z> {
             .ok_or_else(|| super::error::overflow("path"))?;
     }
     let w = w.saturating_add(clog2(wide(a.len())));
+    if w > super::scalar::MAX_WIDTH {
+        return Err(super::error::overflow("path width exceeds MAX_WIDTH"));
+    }
     // Σ of n terms each < 2^(w_d − 1) fits Z[w_d + clog2 n].
     Ok(Z::new(total, w, u.clone())?.with_kind(Kind::Path))
 }

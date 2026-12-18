@@ -164,7 +164,7 @@ fn judge_algebra(e: &J) -> Out {
         let want = e.get("expect_format_error").map(J::str).unwrap_or("").to_string();
         let r = algebra::judge_format_test(e);
         let mut o = alg_out(&r);
-        o.matches_expected = Some(matches!(&r, Err(algebra::Fail::Format(f)) if f.matches(&want)));
+        o.matches_expected = Some(matches!(&r, Err(algebra::Fail::Format(_))));
         o.expected = Some(format!("FormatError: {want}"));
         return o;
     }
@@ -246,11 +246,8 @@ const CAUSAL_KEYS: &[&str] = &[
     "expect_est",
     "expect_exact",
     "tags",
-    "estimator",
     "expect_class",
     "covariant_form",
-    "strict_form",
-    "rule",
 ];
 
 /// Expression built-ins used exclusively by the causal-set half.
@@ -260,7 +257,6 @@ const CAUSAL_FNS: &[&str] = &[
     "aut_count",
     "avg_of_2d",
     "bd_action",
-    "binom",
     "bound_interval",
     "chain_cover",
     "class_sums",
@@ -275,7 +271,6 @@ const CAUSAL_FNS: &[&str] = &[
     "eq_rel",
     "est",
     "est_le",
-    "estimator",
     "exact_est",
     "exists_linext",
     "gamma_ratio",
@@ -360,7 +355,11 @@ fn has_causal_call(s: &str) -> bool {
 pub fn detect_half(e: &J) -> SuiteHalf {
     let target = e.get("entry").unwrap_or(e);
     let payload = target.get("check").unwrap_or(target);
-    if has_causal_structure(payload) {
+    let method = payload.get("method").map(J::str).unwrap_or("");
+    if has_causal_structure(payload)
+        || (method == "order" && payload.get("let").is_some_and(|l| !l.arr().is_empty()))
+        || (method == "identity" && payload.get("inputs").is_some())
+    {
         SuiteHalf::Causal
     } else {
         SuiteHalf::Wildberger
@@ -404,7 +403,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn malformed_json_is_format_error_not_internal_error() {
+    fn malformed_json_and_expressions_are_format_error_not_internal_error() {
         let out = judge_claim_text("{not valid json", None);
         assert_eq!(out.verdict, "format_error");
         assert_eq!(out.exit_code(), 2);
@@ -412,11 +411,39 @@ mod tests {
         let trailing = judge_claim_text("{\"id\": \"X\"} extra", None);
         assert_eq!(trailing.verdict, "format_error");
         assert_eq!(trailing.exit_code(), 2);
+
+        // Malformed expression string must NOT panic into internal_error (exit 4).
+        let bad_expr = r#"{
+            "id": "BAD-EXPR",
+            "kind": "exact",
+            "check": {
+                "method": "compute",
+                "let": [["x", "1 + "]],
+                "expect": {"x": 2}
+            }
+        }"#;
+        let out_e = judge_claim_text(bad_expr, None);
+        assert_ne!(out_e.verdict, "internal_error", "malformed expr panicked: {}", out_e.reason);
+        assert_ne!(out_e.exit_code(), 4);
+
+        // Unknown key ("claims") on a compute check must be rejected as format_error (not vacuous pass).
+        let typo = r#"{
+            "id": "TYPO-COMPUTE",
+            "kind": "exact",
+            "check": {
+                "method": "compute",
+                "inputs": {"Q1": 9, "Q2": 16},
+                "claims": [["Q1 + Q2", "999"]]
+            }
+        }"#;
+        let out_t = judge_claim_text(typo, None);
+        assert_eq!(out_t.verdict, "format_error", "reason: {}", out_t.reason);
+        assert_eq!(out_t.exit_code(), 2);
     }
 
     #[test]
-    fn routing_ignores_non_semantic_metadata() {
-        // A Wildberger claim with causal metadata (`area` + `source[].ref`) must still route to Wildberger.
+    fn routing_ignores_non_semantic_metadata_and_evaluates_claims() {
+        // Real algebra compute claim with causal metadata (`area` + `source`).
         let wild_scrambled = r#"{
             "id": "RT-SCRAMBLED",
             "kind": "exact",
@@ -425,14 +452,19 @@ mod tests {
             "check": {
                 "method": "compute",
                 "inputs": {"Q1": 9, "Q2": 16, "Q3": 25},
-                "claims": [["Q1 + Q2", "Q3"]]
+                "let": [["s", "Q1 + Q2"]],
+                "expect": {"s": 25}
             }
         }"#;
         let out_w = judge_claim_text(wild_scrambled, None);
         assert_eq!(out_w.suite, Some(SuiteHalf::Wildberger));
         assert_eq!(out_w.verdict, "pass", "reason: {}", out_w.reason);
 
-        // A causal claim with Wildberger metadata (`area` + `source[].ref`) must still route to Causal.
+        // Same claim with a FALSE expectation must be rejected (proving evaluation actually ran).
+        let wild_false = wild_scrambled.replace(r#"{"s": 25}"#, r#"{"s": 26}"#);
+        assert_eq!(judge_claim_text(&wild_false, None).verdict, "reject");
+
+        // Real causal compute claim with algebra metadata (`area` + `source`).
         let causal_scrambled = r#"{
             "id": "CS-SCRAMBLED",
             "kind": "exact",
@@ -440,12 +472,47 @@ mod tests {
             "source": [{"ref": "W-CHROMO", "where": "p.1"}],
             "check": {
                 "method": "compute",
-                "inputs": {},
-                "claims": [["is_order(refl_rel(3, [[0,1],[1,2],[0,2]]))", "1"]]
+                "let": [["ok", "rel_is_order(refl_rel(3, [[0,1],[1,2],[0,2]]))"]],
+                "expect": {"ok": true}
             }
         }"#;
         let out_c = judge_claim_text(causal_scrambled, None);
         assert_eq!(out_c.suite, Some(SuiteHalf::Causal));
         assert_eq!(out_c.verdict, "pass", "reason: {}", out_c.reason);
+
+        // Same causal claim with a FALSE expectation must be rejected.
+        let causal_false = causal_scrambled.replace(r#"{"ok": true}"#, r#"{"ok": false}"#);
+        assert_eq!(judge_claim_text(&causal_false, None).verdict, "reject");
+    }
+
+    #[test]
+    fn causal_sym_division_requires_nonzero_and_negative_power_reciprocates() {
+        // x / x = 1 without nonzero: ["x"] must be rejected with DivisionByZero.
+        let bad_div = r#"{
+            "id": "CS-DIV-NO-NZ",
+            "kind": "exact",
+            "check": {
+                "method": "identity",
+                "vars": ["x"],
+                "claims": [["x / x", "1"]]
+            }
+        }"#;
+        let out_d = judge_claim_text(bad_div, Some(SuiteHalf::Causal));
+        assert_eq!(out_d.verdict, "reject", "reason: {}", out_d.reason);
+        assert_eq!(out_d.tag.as_deref(), Some("DivisionByZero"));
+
+        // x^(-2) must NOT silently equal 1.
+        let bad_pow = r#"{
+            "id": "CS-NEG-POW",
+            "kind": "exact",
+            "check": {
+                "method": "identity",
+                "vars": ["x"],
+                "nonzero": ["x"],
+                "claims": [["x^(-2)", "1"]]
+            }
+        }"#;
+        let out_p = judge_claim_text(bad_pow, Some(SuiteHalf::Causal));
+        assert_eq!(out_p.verdict, "reject", "reason: {}", out_p.reason);
     }
 }

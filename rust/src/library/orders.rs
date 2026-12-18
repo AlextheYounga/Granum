@@ -264,6 +264,9 @@ pub fn aut_cert(p: &Order, perms: &[Vec<usize>]) -> KResult<u128> {
 /// Check a claimed natural labelling (linear extension) `lab` (element at each position).
 pub fn nat_label(p: &Order, lab: &[usize]) -> KResult<()> {
     let pm = crate::kernel::order::Perm::new(lab.to_vec())?;
+    if pm.n() != p.n() {
+        return err(ErrorCode::WidthMismatch, format!("nat_label length {} != order size {}", pm.n(), p.n()));
+    }
     let mut pos = vec![0usize; pm.n()];
     for (i, &e) in pm.as_slice().iter().enumerate() {
         if let Some(slot) = pos.get_mut(e) {
@@ -408,5 +411,15 @@ mod tests {
         assert_eq!(bd_action(&chain).unwrap(), 5 - 8 + 12 - 4);
         let anti = Order::order(Rel::identity(4)).unwrap();
         assert_eq!(width(&anti), 4);
+    }
+
+    #[test]
+    fn nat_label_rejects_empty_and_partial_permutations() {
+        let r = Rel::from_matrix(&[vec![true, true, true], vec![false, true, true], vec![false, false, true]]).unwrap();
+        let o = Order::order(r).unwrap();
+        assert_eq!(nat_label(&o, &[]).unwrap_err().code, ErrorCode::WidthMismatch);
+        assert_eq!(exists_linext(&o, &[]).unwrap_err().code, ErrorCode::WidthMismatch);
+        assert_eq!(nat_label(&o, &[0, 1]).unwrap_err().code, ErrorCode::WidthMismatch);
+        assert!(nat_label(&o, &[0, 1, 2]).is_ok());
     }
 }

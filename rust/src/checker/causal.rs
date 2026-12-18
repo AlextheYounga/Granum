@@ -1,4 +1,4 @@
-//! Independent runner for the the causal-set suite author's suite
+//! Independent runner for the Causal Set Theorist's suite
 //! (`../tests/causal_sets/causal_set_suite.json`, read-only).
 //!
 //! Written from KERNEL_SPEC_v0 and the entry fields only (it does not call or
@@ -295,9 +295,23 @@ fn ranks(u: &[i128]) -> Vec<usize> {
 
 // ----------------------------------------------------------------------------- evaluator
 
+fn intern_tag(s: &str) -> &'static str {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static POOL: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let mut set = POOL.get_or_init(|| Mutex::new(HashSet::new())).lock().unwrap();
+    if let Some(&existing) = set.get(s) {
+        return existing;
+    }
+    let leaked: &'static str = Box::leak(s.to_string().into_boxed_str());
+    set.insert(leaked);
+    leaked
+}
+
 struct Ctx {
     env: BTreeMap<String, CV>,
     tags: BTreeMap<String, &'static str>,
+    sym_nonzero: Vec<Poly<Rat>>,
 }
 
 impl Ctx {
@@ -317,7 +331,7 @@ impl Ctx {
             E::Int(n) => Ok(q(*n)),
             E::Name(n) => {
                 if let Some(t) = self.tags.get(n) {
-                    return Ok(CV::Tag(t));
+                    return Ok(CV::Tag(*t));
                 }
                 self.env.get(n).cloned().ok_or_else(|| Fail::M(format!("unbound {n}")))
             }
@@ -366,14 +380,24 @@ impl Ctx {
                     '-' => a.sub(&b)?,
                     '*' => a.mul(&b)?,
                     '/' => {
-                        let nz = NonZero::new(b).ok_or_else(|| Fail::K(KernelError::new(ErrorCode::DivisionByZero, "÷ 0")))?;
+                        let nz = NonZero::new(b.clone()).ok_or_else(|| Fail::K(KernelError::new(ErrorCode::DivisionByZero, "÷ 0")))?;
+                        crate::library::mpoly::nz_derive(b.num(), crate::library::mpoly::NzDomain::Q, &self.sym_nonzero, &[])?;
                         a.div(&nz)?
                     }
                     '^' => {
                         let n = int_of(y)?;
                         let mut r = RatFn::from_int(&(), 1)?;
-                        for _ in 0..n {
-                            r = r.mul(&a)?;
+                        if n >= 0 {
+                            for _ in 0..n {
+                                r = r.mul(&a)?;
+                            }
+                        } else {
+                            let nz = NonZero::new(a.clone()).ok_or_else(|| Fail::K(KernelError::new(ErrorCode::DivisionByZero, "0^-k")))?;
+                            crate::library::mpoly::nz_derive(a.num(), crate::library::mpoly::NzDomain::Q, &self.sym_nonzero, &[])?;
+                            let inv = RatFn::from_int(&(), 1)?.div(&nz)?;
+                            for _ in 0..n.unsigned_abs() {
+                                r = r.mul(&inv)?;
+                            }
                         }
                         r
                     }
@@ -386,7 +410,7 @@ impl Ctx {
 
     fn tag_of(&self, v: &CV) -> R<&'static str> {
         match v {
-            CV::Tag(t) => Ok(t),
+            CV::Tag(t) => Ok(*t),
             o => m(format!("expected a tag, got {}", show(o))),
         }
     }
@@ -668,7 +692,7 @@ impl Ctx {
                     _ => CV::B(rat_of(arg(0)?)? == rat_of(arg(1)?)?),
                 }
             }
-            // v0.2 (the kernel): one comparison path; exact = Est with half-width 0; three outcomes
+            // v0.2: one comparison path; exact = Est with half-width 0; three outcomes
             "le" | "lt" | "eq" if spec_v02_shapes() => {
                 if a.len() != 2 {
                     return ferr(format!("{f} takes two arguments, got {} (v0.2 A4.4)", a.len()));
@@ -800,10 +824,9 @@ fn check_est(v: &CV, j: &J) -> Result<(), String> {
 // ----------------------------------------------------------------------------- methods
 
 fn new_ctx(c: &J) -> R<Ctx> {
-    let mut cx = Ctx { env: BTreeMap::new(), tags: BTreeMap::new() };
+    let mut cx = Ctx { env: BTreeMap::new(), tags: BTreeMap::new(), sym_nonzero: Vec::new() };
     for (k, v) in c.get("tags").map(J::obj).unwrap_or(&[]) {
-        let s: &'static str = Box::leak(v.str().to_string().into_boxed_str());
-        cx.tags.insert(k.clone(), s);
+        cx.tags.insert(k.clone(), intern_tag(v.str()));
     }
     for (k, v) in c.get("inputs").map(J::obj).unwrap_or(&[]) {
         cx.env.insert(k.clone(), jval(v)?);
@@ -866,7 +889,7 @@ fn slot_fail(e: common::SlotErr) -> Fail {
 
 /// v0.2 `order`: slot R (bare matrix | construct; reflexive, or strict with
 /// `strict: true`), optional `strict_form` (bare matrix | {construct}; strict
-/// slot, path `order.strict_form`, the causal-set proposal OQ-C8). The sealed order is
+/// slot, path `order.strict_form`, OQ-C8). The sealed order is
 /// bound as `R` for `let`/`expect` (reserved in this form).
 fn m_order_v02(c: &J) -> R<()> {
     let mut cx = new_ctx(c)?;
@@ -940,6 +963,11 @@ fn m_identity(c: &J) -> R<()> {
     for (i, v) in c.get("vars").map(J::arr).unwrap_or(&[]).iter().enumerate() {
         cx.env.insert(v.str().to_string(), CV::Sym(RatFn::poly(Poly::var(&(), i)?)?));
     }
+    for h in c.get("nonzero").map(J::arr).unwrap_or(&[]) {
+        if let CV::Sym(rf) = cx.eval_str(h.str())? {
+            cx.sym_nonzero.push(rf.num().clone());
+        }
+    }
     run_lets(&mut cx, c)?;
     for cl in c.get("claims").map(J::arr).unwrap_or(&[]) {
         let (l, r) = (sym_of(&cx.eval_str(cl.arr()[0].str())?)?, sym_of(&cx.eval_str(cl.arr()[1].str())?)?);
@@ -972,7 +1000,7 @@ struct Pred {
 }
 
 fn state_ctx(s: &GrowState) -> R<Ctx> {
-    let mut cx = Ctx { env: BTreeMap::new(), tags: BTreeMap::new() };
+    let mut cx = Ctx { env: BTreeMap::new(), tags: BTreeMap::new(), sym_nonzero: Vec::new() };
     let r = s.relation()?;
     cx.env.insert("P".into(), Order::order(r.clone()).map(CV::Ord).unwrap_or(CV::Rel(r.clone())));
     cx.env.insert("R".into(), CV::Rel(r));
@@ -1289,7 +1317,7 @@ fn m_process(c: &J) -> R<()> {
             }
         }
         for (name, cl) in me.get("expect_class").map(J::obj).unwrap_or(&[]) {
-            let cx = Ctx { env: BTreeMap::new(), tags: BTreeMap::new() };
+            let cx = Ctx { env: BTreeMap::new(), tags: BTreeMap::new(), sym_nonzero: Vec::new() };
             let o = match cx.eval_str(cl.get("causet").unwrap().str())? {
                 CV::Ord(o) => o,
                 _ => return m("causet is not an order"),
@@ -1442,7 +1470,7 @@ fn m_process(c: &J) -> R<()> {
     Ok(())
 }
 
-/// Frozen v0.1 run only (`UL_SPEC=0.1`): the causal-set legacy `live{psi, B, policy,
+/// Frozen v0.1 run only (`UL_SPEC=0.1`): legacy `live{psi, B, policy,
 /// states_k_max, expect_checked}`, mapped explicitly as documented in
 /// NOT_ENFORCED.md ("legacy live"). Under v0.1.1 these keys are format errors.
 fn legacy_live(c: &J, lv: &J, cap: usize, inv: GrowInvariants) -> R<()> {
@@ -1450,8 +1478,8 @@ fn legacy_live(c: &J, lv: &J, cap: usize, inv: GrowInvariants) -> R<()> {
     let p = SuiteGrow { g: Grow { cap, inv, start: GrowState::empty() }, preds: vec![] };
 
         // Spec v0.1 §4.1 defines `live{within, zero, starts}` (numeric state boxes).
-        // the causal-set growth entries use the legacy shape `live{psi, B, policy,
-        // states_k_max, expect_checked}`. Pending the kernel's ruling this runner maps it
+        // Growth entries use the legacy shape `live{psi, B, policy,
+        // states_k_max, expect_checked}`. This runner maps it
         // explicitly (NOT_ENFORCED.md, "legacy live"): B -> within, psi -> one of a
         // closed list of growth predicates, policy -> a closed list of input
         // policies, states_k_max -> starts = every natural causet with k <= K0.
@@ -1674,7 +1702,7 @@ pub fn run_causal_set_suite() {
 
 /// The `inputs: "all"` / `"exists"` search tries exactly the down-closed stems
 /// of each state; over every natural causet with k <= 4 (51 states) that is 407
-/// stems, the PR-03 step count. (the causal-set suite quoted 471; an independent Python
+/// stems, the PR-03 step count. (An earlier note quoted 471; an independent Python
 /// enumeration also gives 407, so that figure is reported, not assumed.)
 pub fn run_stem_count_up_to_four() {
     let mut total = 0usize;

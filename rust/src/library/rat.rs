@@ -164,6 +164,9 @@ impl Rat {
         if !a.grain().is_one() {
             return err(ErrorCode::GrainMismatch, format!("frac of grain {}: Rat is dimensionless", a.grain()));
         }
+        if a.kind() != crate::Kind::None {
+            return err(ErrorCode::KindMismatch, format!("frac of kind {:?}: Rat requires Kind::None", a.kind()));
+        }
         Ok(Rat::from_int(a.value()))
     }
 

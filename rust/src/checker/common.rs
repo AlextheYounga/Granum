@@ -391,105 +391,119 @@ impl Ep {
         }
     }
     // Python precedence: + - < * / < unary - < ^ (right-assoc) < postfix
-    pub fn sum(&mut self) -> E {
-        let mut l = self.prod();
+    pub fn sum(&mut self) -> Result<E, String> {
+        let mut l = self.prod()?;
         loop {
             if self.eat('+') {
-                l = E::Bin('+', Box::new(l), Box::new(self.prod()));
+                l = E::Bin('+', Box::new(l), Box::new(self.prod()?));
             } else if self.eat('-') {
-                l = E::Bin('-', Box::new(l), Box::new(self.prod()));
+                l = E::Bin('-', Box::new(l), Box::new(self.prod()?));
             } else {
-                return l;
+                return Ok(l);
             }
         }
     }
-    pub fn prod(&mut self) -> E {
-        let mut l = self.unary();
+    pub fn prod(&mut self) -> Result<E, String> {
+        let mut l = self.unary()?;
         loop {
             if self.eat('*') {
-                l = E::Bin('*', Box::new(l), Box::new(self.unary()));
+                l = E::Bin('*', Box::new(l), Box::new(self.unary()?));
             } else if self.eat('/') {
-                l = E::Bin('/', Box::new(l), Box::new(self.unary()));
+                l = E::Bin('/', Box::new(l), Box::new(self.unary()?));
             } else {
-                return l;
+                return Ok(l);
             }
         }
     }
-    pub fn unary(&mut self) -> E {
+    pub fn unary(&mut self) -> Result<E, String> {
         if self.eat('-') {
-            E::Neg(Box::new(self.unary()))
+            Ok(E::Neg(Box::new(self.unary()?)))
         } else if self.eat('+') {
             self.unary()
         } else {
             self.power()
         }
     }
-    pub fn power(&mut self) -> E {
-        let base = self.postfix();
+    pub fn power(&mut self) -> Result<E, String> {
+        let base = self.postfix()?;
         if self.eat('^') {
-            E::Bin('^', Box::new(base), Box::new(self.unary()))
+            Ok(E::Bin('^', Box::new(base), Box::new(self.unary()?)))
         } else {
-            base
+            Ok(base)
         }
     }
-    pub fn postfix(&mut self) -> E {
-        let mut e = self.atom();
+    pub fn postfix(&mut self) -> Result<E, String> {
+        let mut e = self.atom()?;
         loop {
             if self.eat('[') {
-                let E::Int(k) = self.sum() else { panic!("index must be a literal") };
-                assert!(self.eat(']'));
+                let E::Int(k) = self.sum()? else {
+                    return Err("index must be an integer literal".into());
+                };
+                if k < 0 {
+                    return Err(format!("negative index {k}"));
+                }
+                if !self.eat(']') {
+                    return Err("expected ']' after index".into());
+                }
                 e = E::Index(Box::new(e), k as usize);
             } else {
-                return e;
+                return Ok(e);
             }
         }
     }
-    pub fn args(&mut self, close: char) -> Vec<E> {
+    pub fn args(&mut self, close: char) -> Result<Vec<E>, String> {
         let mut a = Vec::new();
         if self.eat(close) {
-            return a;
+            return Ok(a);
         }
         loop {
-            a.push(self.sum());
+            a.push(self.sum()?);
             if self.eat(close) {
-                return a;
+                return Ok(a);
             }
-            assert!(self.eat(','), "expected ,");
+            if !self.eat(',') {
+                return Err(format!("expected ',' or '{close}' in argument list"));
+            }
         }
     }
-    pub fn atom(&mut self) -> E {
+    pub fn atom(&mut self) -> Result<E, String> {
         match self.peek().cloned() {
             Some(Tok::Int(n)) => {
                 self.i += 1;
-                E::Int(n)
+                Ok(E::Int(n))
             }
             Some(Tok::Name(n)) => {
                 self.i += 1;
                 if self.eat('(') {
-                    E::Call(n, self.args(')'))
+                    Ok(E::Call(n, self.args(')')?))
                 } else {
-                    E::Name(n)
+                    Ok(E::Name(n))
                 }
             }
             Some(Tok::Op('(')) => {
                 self.i += 1;
-                let e = self.sum();
-                assert!(self.eat(')'));
-                e
+                let e = self.sum()?;
+                if !self.eat(')') {
+                    return Err("expected ')'".into());
+                }
+                Ok(e)
             }
             Some(Tok::Op('[')) => {
                 self.i += 1;
-                E::List(self.args(']'))
+                Ok(E::List(self.args(']')?))
             }
-            t => panic!("unexpected token {t:?}"),
+            t => Err(format!("unexpected token {t:?}")),
         }
     }
 }
 
 pub fn parse_expr(src: &str) -> Result<E, String> {
     let t = lex(src)?;
+    if t.is_empty() {
+        return Err("empty expression".into());
+    }
     let mut p = Ep { t, i: 0 };
-    let e = p.sum();
+    let e = p.sum()?;
     if p.i != p.t.len() {
         return Err(format!("trailing tokens in {src:?}"));
     }
@@ -694,6 +708,33 @@ fn closed_invariant(i: &J) -> Result<(), String> {
 /// objects is a format error. All other objects (and entry metadata) are open.
 #[allow(dead_code)]
 pub fn closed_objects(c: &J) -> Result<(), String> {
+    if spec_v02_shapes() && c.get("method").map(J::str) == Some("compute") {
+        const COMPUTE_KEYS: &[&str] = &[
+            "method",
+            "inputs",
+            "let",
+            "expect",
+            "expect_est",
+            "expect_exact",
+            "domain",
+            "types",
+            "defs",
+            "nonzero",
+            "inverse_witness",
+            "decimal",
+            "tags",
+        ];
+        for (k, _) in c.obj() {
+            if !COMPUTE_KEYS.contains(&k.as_str()) {
+                return Err(format!("unknown key '{k}' on compute check (v0.2)"));
+            }
+        }
+        if let Some(ex) = c.get("expect") {
+            if !matches!(ex, J::Obj(_)) {
+                return Err("compute.expect must be an object (v0.2)".into());
+            }
+        }
+    }
     if let Some(inv) = c.get("invariant") {
         closed_invariant(inv)?;
     }
@@ -776,7 +817,7 @@ pub fn closed_objects(c: &J) -> Result<(), String> {
                     return Err("factorization item needs 'factors'".into());
                 }
                 match f.get("c") {
-                    // the kernel ruling: items are closed with integer entries, so a float is a format error (both modes)
+                    // Items are closed with integer entries, so a float is a format error (both modes)
                     Some(k) if !int_or_ratio(k) => return Err(format!("factorization.c must be an integer or \"p/q\", got {k:?}")),
                     None if spec_v02() => return Err("factorization item needs 'c' (v0.2)".into()),
                     _ => {}
@@ -984,7 +1025,7 @@ fn construct_expr(k: &J, at: &str) -> Result<(), String> {
             _ => Err(format!("{at}.perm2d must be [sigma, tau] (two integer lists)")),
         },
         "rule" => {
-            // the causal-set registry {name: rel | refl_rel | refl_closure, n, pairs}
+            // Registry {name: rel | refl_rel | refl_closure, n, pairs}
             only(v, &["name", "n", "pairs"], &format!("{at}.rule"))?;
             let name = v.get("name").map_or("", J::str);
             if !CONSTRUCT_RULES.contains(&name) {
@@ -1100,7 +1141,7 @@ pub fn source_objects(src: Option<&J>) -> Result<(), String> {
 
 // ----------------------------------------------------------------------------- v0.2 construct kinds
 
-/// `construct.rule` registry (the causal-set suite, CAUSAL_NOTES `construct_rule`): each builds an
+/// `construct.rule` registry (CAUSAL_NOTES `construct_rule`): each builds an
 /// unsealed Rel `{name, n, pairs}`; the slot's certificate seals it.
 pub const CONSTRUCT_RULES: [&str; 3] = ["rel", "refl_rel", "refl_closure"];
 
@@ -1232,7 +1273,7 @@ pub fn construct_build(k: &J, path: &str) -> crate::KResult<Built> {
     if let Some(r) = k.get("rule") {
         let name = r.get("name").map_or("", J::str);
         let n = r.get("n").and_then(J::int).and_then(|v| usize::try_from(v).ok()).unwrap_or(0);
-        // the causal-set suite registry rules are unkinded: a raw Rel[n], sealed by the outer layer's certificate
+        // Registry rules are unkinded: a raw Rel[n], sealed by the outer layer's certificate
         let mut rel = if name == "rel" { Rel::empty(n) } else { Rel::identity(n) };
         for p in r.get("pairs").map(J::arr).unwrap_or(&[]) {
             let xy = ints(p);
