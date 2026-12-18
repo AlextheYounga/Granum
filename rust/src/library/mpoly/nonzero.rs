@@ -1,7 +1,12 @@
-use crate::kernel::error::{cert_err, err, CertDetail, ErrorCode, KResult};
+use crate::kernel::error::{cert_err, err, CertDetail, ErrorCode, KResult, KernelError};
+use crate::kernel::scalar::{IsZero, NonZero};
 use crate::library::field::ExactField;
 
 use super::Poly;
+
+pub(super) fn nz<T: IsZero>(x: T) -> KResult<NonZero<T>> {
+    NonZero::new(x).ok_or_else(|| KernelError::new(ErrorCode::DivisionByZero, "zero divisor"))
+}
 
 /// The ring a nonzero derivation is made in (spec §3.3). Rules 3 (products) and
 /// 6 (factors of a declared nonzero value) are sound only without zero divisors:
@@ -123,16 +128,4 @@ pub fn nz_derive<F: ExactField>(e: &Poly<F>, dom: NzDomain, hyps: &[Poly<F>], ce
         }
     }
     err(ErrorCode::DivisionByZero, "divisor has no nonzero derivation from the declared hypotheses")
-}
-
-/// Is `x > 0`? (For SOS weights; the caller supplies the order of its field.)
-pub trait Positive {
-    /// `x > 0`.
-    fn positive(&self) -> bool;
-}
-
-impl Positive for crate::library::rat::Rat {
-    fn positive(&self) -> bool {
-        self.is_pos()
-    }
 }

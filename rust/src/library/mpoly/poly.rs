@@ -4,7 +4,7 @@ use std::fmt;
 use crate::kernel::error::{err, ErrorCode, KResult, KernelError};
 use crate::library::field::ExactField;
 
-use super::nz;
+use super::nonzero::nz;
 
 /// A monomial: exponent of variable `i` at index `i`, trailing zeros trimmed.
 pub type Mono = Vec<u32>;

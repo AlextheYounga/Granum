@@ -1,8 +1,8 @@
+use super::closed_objects::{is_float, only, HOLDS_REGISTRY};
 use super::construct::CONSTRUCT_RULES;
 use super::expr::{parse_expr, E};
 use super::json::J;
 use super::spec::{spec_v02, spec_v02_shapes};
-use super::validate::{is_float, only, HOLDS_REGISTRY};
 
 /// Spec §4.1 METHOD names.
 pub const METHODS: [&str; 11] =

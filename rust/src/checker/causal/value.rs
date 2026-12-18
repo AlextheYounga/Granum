@@ -1,7 +1,15 @@
-use crate::checker::common::J;
+use crate::checker::common::{self, J};
 use crate::library::growth::{self, GrowState};
 use crate::library::mpoly::{Poly, RatFn};
 use crate::{AnyOrder, Bound, ErrorCode, Est, KernelError, Order, Order2D, Perm, Rat, Rel, StrictOrder};
+
+pub(super) fn slot_fail(e: common::SlotErr) -> Fail {
+    match e {
+        common::SlotErr::Kernel(k) => Fail::K(k),
+        common::SlotErr::Unsupported(u) => Fail::U(u),
+        common::SlotErr::Format(f) => Fail::F(crate::FormatError::new(f)),
+    }
+}
 
 #[derive(Clone)]
 #[allow(clippy::large_enum_variant)] // evaluator values are short-lived; boxing would add allocations on the hot path

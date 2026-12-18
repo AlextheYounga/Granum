@@ -4,8 +4,20 @@ use crate::kernel::error::{cert_err, CertDetail, KResult};
 use crate::kernel::scalar::IsZero;
 use crate::library::field::ExactField;
 
-use super::nz::{nz_derive, NzDomain, Positive};
+use super::nonzero::{nz_derive, NzDomain};
 use super::{residue, Poly, RatFn};
+
+/// Is `x > 0`? (For SOS weights; the caller supplies the order of its field.)
+pub trait Positive {
+    /// `x > 0`.
+    fn positive(&self) -> bool;
+}
+
+impl Positive for crate::library::rat::Rat {
+    fn positive(&self) -> bool {
+        self.is_pos()
+    }
+}
 
 /// A weighted sum of squares `Σ c_i s_i²`, every `c_i > 0`.
 pub struct Sos<F: ExactField> {

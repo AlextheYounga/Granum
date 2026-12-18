@@ -4,7 +4,7 @@ use crate::{ErrorCode, ExactField, FormatError, Rat};
 
 use super::domains::{Dom, QCtx, QW};
 use super::eval::eval;
-use super::symbolic::{sym_env, SymEnv};
+use super::symbolic_domain::{sym_env, SymEnv};
 use super::value::{scalar, Fail, R};
 
 fn sos_terms(se: &SymEnv, j: Option<&J>) -> R<mpoly::Sos<Rat>> {

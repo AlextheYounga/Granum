@@ -4,9 +4,9 @@ use crate::FormatError;
 use super::compute::m_compute;
 use super::grid::m_grid;
 use super::order::{bits, m_conv_pair_v02, m_order, m_order_v02};
-use super::process_search::m_process;
+use super::process::m_process;
 use super::sos::{m_sos, symbolic};
-use super::symbolic::m_identity;
+use super::symbolic_domain::m_identity;
 use super::value::{mismatch, Fail, R};
 
 /// Fields this runner does not implement. An entry using one is SKIP, never a

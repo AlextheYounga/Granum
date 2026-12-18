@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
-use super::compare::{jrat, jshow, same};
+use super::arithmetic::rpow;
+use super::comparisons::{jrat, jshow, same};
 use super::eval::Ctx;
 use super::live::{legacy_live, Policy};
-use super::math::rpow;
-use super::values::{ferr, kerr, m, pair_list, q, rat_of, show, state_show, Fail, CV, R};
+use super::value::{ferr, kerr, m, pair_list, q, rat_of, show, state_show, Fail, CV, R};
 use crate::checker::common::{spec_v011, J};
 use crate::library::growth::{self, Dynamics, Grow, GrowInput, GrowInvariants, GrowState};
 use crate::library::orders;

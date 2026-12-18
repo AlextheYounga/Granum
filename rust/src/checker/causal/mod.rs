@@ -10,19 +10,24 @@
 //!
 //! The test fails on any disagreement and prints both outputs.
 
+mod arithmetic;
 mod builtins;
-mod compare;
+mod comparisons;
+mod compute;
+mod dispatch;
 mod eval;
 mod exhaustive;
+mod identity;
 mod live;
-mod math;
 mod measure;
-mod order_identity;
+mod order;
 mod process;
-mod runners;
-mod values;
+mod relations;
+mod suite;
+mod value;
 
-pub use runners::{
-    check, judge_entry, judge_format_test, run_causal_set_suite, run_closed_objects_rules, run_stem_count_up_to_four,
+pub use dispatch::check;
+pub use suite::{
+    judge_entry, judge_format_test, run_causal_set_suite, run_closed_objects_rules, run_stem_count_up_to_four,
 };
-pub use values::{Fail, R};
+pub use value::{Fail, R};

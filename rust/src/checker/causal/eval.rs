@@ -8,8 +8,9 @@ use crate::{
     conv_pair, Bound, ErrorCode, Est, ExactField, KernelError, NonZero, Order, Order2D, Perm, Rat, Rel, StrictOrder,
 };
 
-use super::math::{binom, div_rat, fact, gamma_ratio, lightcone, mm_f, ranks, rpow};
-use super::values::{
+use super::arithmetic::{binom, div_rat, fact, gamma_ratio, mm_f, rpow};
+use super::relations::{lightcone, ranks};
+use super::value::{
     ferr, int_of, ints, kerr, list_of, m, nat_list, nat_of, nats, need_order, pair_list, pairs_of, perm_of, q, rat_of,
     rel_of, show, sym_of, undetermined, Fail, CV, R,
 };

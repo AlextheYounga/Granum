@@ -38,7 +38,7 @@ cargo fmt --all -- --check
   Other `warn` debt: `absolute_paths` (qualified `crate::` paths),
   `map_unwrap_or`, `many_single_char_names` (single-letter spec notation),
   `large_types_passed_by_value` (`Rat` is passed by value by design), and
-  two `large_enum_variant` sites (`checker/causal/values.rs` `CV`; the public
+  two `large_enum_variant` sites (`checker/causal/value.rs` `CV`; the public
   `library::growth::Dynamics` would need a breaking `Box` API change).
 - The `checker/` submodules (`common`, `algebra`, `causal`) still carry
   module-wide inner `#![allow(...)]` for the denied lints, which

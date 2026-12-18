@@ -1,6 +1,6 @@
-use super::compare::jshow;
+use super::comparisons::jshow;
 use super::process::SuiteGrow;
-use super::values::{ferr, m, R};
+use super::value::{ferr, m, R};
 use crate::checker::common::J;
 use crate::kernel::process::bounded_live;
 use crate::library::growth::{self, Grow, GrowInput, GrowInvariants, GrowState};

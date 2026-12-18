@@ -5,7 +5,7 @@ use crate::{ErrorCode, Field, FormatError, Fp, KernelError, Rat};
 
 use super::domains::{parse_domain_width, parse_qctx, Dom, QCtx, QW};
 use super::eval::{eval, lit_value, parse_expr_alg, run_lets, Ev};
-use super::typed::m_compute_typed;
+use super::typed_compute::m_compute_typed;
 use super::value::{mismatch, same, scalar, show, Fail, R, V};
 use super::zmod::m_compute_zmod;
 

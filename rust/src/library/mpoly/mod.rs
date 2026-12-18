@@ -15,29 +15,23 @@
 //!   or count mismatch is `CertificateInvalid[grid]`.
 
 mod grid;
-mod nz;
+mod nonzero;
 mod poly;
-mod ratfn;
+mod rat_fn;
 mod sos;
 
 pub use grid::{grid_check, GridCounts, GridPoint};
-pub use nz::{nz_derive, FactorCert, NzDomain, Positive};
+pub use nonzero::{nz_derive, FactorCert, NzDomain};
 pub use poly::{Mono, Poly};
-pub use ratfn::{identity, residue, RatFn};
-pub use sos::{sos_check, Sos, SosCert};
-
-use crate::kernel::error::{ErrorCode, KResult, KernelError};
-use crate::kernel::scalar::{IsZero, NonZero};
-
-fn nz<T: IsZero>(x: T) -> KResult<NonZero<T>> {
-    NonZero::new(x).ok_or_else(|| KernelError::new(ErrorCode::DivisionByZero, "zero divisor"))
-}
+pub use rat_fn::{identity, residue, RatFn};
+pub use sos::{sos_check, Positive, Sos, SosCert};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod tests {
     use super::*;
-    use crate::kernel::error::CertDetail;
+    use crate::kernel::error::{CertDetail, ErrorCode, KResult};
+    use crate::kernel::scalar::NonZero;
     use crate::library::field::ExactField;
     use crate::library::rat::Rat;
 

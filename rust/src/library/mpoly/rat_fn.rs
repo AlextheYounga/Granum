@@ -4,7 +4,7 @@ use crate::kernel::error::{err, ErrorCode, KResult};
 use crate::kernel::scalar::{IsZero, NonZero};
 use crate::library::field::ExactField;
 
-use super::nz;
+use super::nonzero::nz;
 use super::Poly;
 
 /// A rational function `num/den`, `den ≢ 0`.

@@ -1,7 +1,7 @@
-use crate::library::{orders, poly as upoly};
-use crate::{ErrorCode, KernelError, Order, Rat};
+use crate::library::poly as upoly;
+use crate::{ErrorCode, KernelError, Rat};
 
-use super::values::{kerr, m, Fail, R};
+use super::value::{kerr, m, Fail, R};
 
 pub(super) fn fact(n: usize) -> R<Rat> {
     if n > 200 {
@@ -73,13 +73,3 @@ pub(super) fn mm_f(d: usize) -> R<Rat> {
     }
     div_rat(fact(d)?, Rat::from_int(2).mul(p)?)
 }
-
-pub(super) fn lightcone(u: &[i128], v: &[i128]) -> R<Order> {
-    Ok(orders::lightcone(u, v)?)
-}
-
-pub(super) fn ranks(u: &[i128]) -> Vec<usize> {
-    u.iter().map(|x| u.iter().filter(|y| *y < x).count()).collect()
-}
-
-// ----------------------------------------------------------------------------- evaluator

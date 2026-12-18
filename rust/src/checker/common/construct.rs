@@ -1,5 +1,5 @@
+use super::error_paths::a1_parse;
 use super::json::J;
-use super::paths::a1_parse;
 
 /// `construct.rule` registry (CAUSAL_NOTES `construct_rule`): each builds an
 /// unsealed Rel `{name, n, pairs}`; the slot's certificate seals it.

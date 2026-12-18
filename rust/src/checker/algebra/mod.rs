@@ -14,14 +14,15 @@ mod compute;
 mod dispatch;
 mod domains;
 mod eval;
+mod exhaustive;
 mod grid;
+mod live;
 mod order;
 mod process;
-mod process_search;
 mod sos;
 mod suite;
-mod symbolic;
-mod typed;
+mod symbolic_domain;
+mod typed_compute;
 mod value;
 mod zmod;
 

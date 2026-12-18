@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "granum_kernel/schema_v0.1.1.json",
   "title": "granum_kernel: v0.1.1 closed suite objects (KERNEL_SPEC_v0.1.1 §4.1)",
-  "description": "Hand-written, mirroring the allow-lists in rust/src/checker/common/closed.rs::closed_objects. Not derived by schemars: the crate has no serde types. Only the objects the spec fully defines are closed (additionalProperties false); everything else is open in v0.1.1. Updated for v0.2 schema alignment: predicate parts are lists, holds calls carry the spec argument lists, R_prev needs over:'step', input_set is the object form only, factorization.c is an integer or \"p/q\". v0.2-only rules (GRANUM_SPEC=0.2) are not encoded here; see docs/NOT_ENFORCED.md.",
+  "description": "Hand-written, mirroring the allow-lists in rust/src/checker/common/closed_objects.rs::closed_objects. Not derived by schemars: the crate has no serde types. Only the objects the spec fully defines are closed (additionalProperties false); everything else is open in v0.1.1. Updated for v0.2 schema alignment: predicate parts are lists, holds calls carry the spec argument lists, R_prev needs over:'step', input_set is the object form only, factorization.c is an integer or \"p/q\". v0.2-only rules (GRANUM_SPEC=0.2) are not encoded here; see docs/NOT_ENFORCED.md.",
   "$defs": {
     "expr": {
       "type": "string"

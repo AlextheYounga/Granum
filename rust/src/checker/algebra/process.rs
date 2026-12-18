@@ -1,13 +1,16 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use super::compute::with_domain;
+use super::exhaustive::proc_exhaustive;
+use super::live::proc_live;
 use crate::checker::common::{E, J};
 use crate::library::mpoly;
-use crate::{run, Emit, ErrorCode, ExactField, FormatError, KernelError, Process};
+use crate::{run, Emit, ErrorCode, ExactField, FormatError, Fp, KernelError, Process};
 
-use super::domains::Dom;
+use super::domains::{Dom, QW};
 use super::eval::{eval, lit_value, parse_expr_alg, Ev};
-use super::symbolic::{SymCtx, SymQ};
+use super::symbolic_domain::{SymCtx, SymQ};
 use super::value::{mismatch, same, scalar, show, Fail, R, V};
 
 /// A suite process as a kernel `Process`: state = values of the state variables;
@@ -252,4 +255,27 @@ pub(super) fn proc_inductive(c: &J) -> R<()> {
         Ok(()) => Ok(()),
         Err(e) => Err(KernelError::new(ErrorCode::InvariantFails, format!("not inductive: {}", e.detail)).into()),
     }
+}
+
+pub(super) fn m_process(c: &J) -> R<bool> {
+    if c.get("run").and_then(|r| r.get("symbolic")).is_some() {
+        return Err(Fail::Unsupported("symbolic process run".into()));
+    }
+    if c.get("certificate").and_then(|x| x.get("inductive")).is_some_and(|j| matches!(j, J::Bool(true))) {
+        proc_inductive(c)?;
+    }
+    if let Some(ex) = c.get("certificate").and_then(|x| x.get("exhaustive")) {
+        with_domain(ex.get("domain"), |q| proc_exhaustive::<QW>(&q, c, ex), |f| proc_exhaustive::<Fp>(&f, c, ex))?;
+    } else if c.get("invariant").is_some() {
+        return Err(Fail::Unsupported("process.invariant without an exhaustive certificate".into()));
+    }
+    if let Some(runj) = c.get("run") {
+        let states = with_domain(runj.get("domain"), |q| proc_run::<QW>(&q, c, runj), |f| proc_run::<Fp>(&f, c, runj))?;
+        let cd = runj.get("claim_domain").or_else(|| runj.get("domain"));
+        with_domain(cd, |q| proc_conserved::<QW>(&q, c, &states), |f| proc_conserved::<Fp>(&f, c, &states))?;
+    }
+    if let Some(lv) = c.get("live") {
+        with_domain(lv.get("domain"), |q| proc_live::<QW>(&q, c, lv), |f| proc_live::<Fp>(&f, c, lv))?;
+    }
+    Ok(true)
 }
