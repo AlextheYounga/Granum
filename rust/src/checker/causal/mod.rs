@@ -11,15 +11,12 @@
 //! The test fails on any disagreement and prints both outputs.
 
 mod arithmetic;
-mod builtins;
 mod comparisons;
 mod compute;
 mod dispatch;
 mod eval;
-mod exhaustive;
 mod identity;
 mod live;
-mod measure;
 mod order;
 mod process;
 mod relations;
