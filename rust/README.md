@@ -16,7 +16,6 @@ Layout:
 ```sh
 cargo test --release
 cargo clippy --all-targets
-./run_conformance.sh   # verifies input hashes, then runs v0.1, v0.1.1 r1/r2 and the r0 copy
 ```
 
 Environment variables: `GRANUM_SPEC=0.1` switches to v0.1 rules; `GRANUM_SPEC=0.2` adds the v0.2-only format rules (see `docs/NOT_ENFORCED.md`). `WILDBERGER_SUITE` and `CAUSAL_SUITE` override the suite paths.

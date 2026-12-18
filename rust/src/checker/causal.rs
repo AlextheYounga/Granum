@@ -245,9 +245,17 @@ fn binom(n: usize, k: usize) -> R<Rat> {
 }
 
 fn rpow(x: Rat, e: i128) -> R<Rat> {
+    let mut base = x;
+    let mut exp = e.unsigned_abs();
     let mut r = Rat::ONE;
-    for _ in 0..e.unsigned_abs() {
-        r = r.mul(x)?;
+    while exp > 0 {
+        if exp & 1 == 1 {
+            r = r.mul(base)?;
+        }
+        exp >>= 1;
+        if exp > 0 {
+            base = base.mul(base)?;
+        }
     }
     if e < 0 {
         let nz = r.nz().ok_or_else(|| Fail::K(KernelError::new(ErrorCode::DivisionByZero, "0^-k")))?;
@@ -939,7 +947,7 @@ fn m_order(c: &J) -> R<()> {
         let ps: Vec<Vec<usize>> = pp.arr().iter().map(|r| r.arr().iter().map(|x| x.int().unwrap() as usize).collect()).collect();
         Order2D::new(Perm::new(ps[0].clone())?, Perm::new(ps[1].clone())?)?.to_order()?
     } else {
-        let r = match c.get("R").unwrap() {
+        let r = match c.get("R").ok_or_else(|| Fail::F(crate::FormatError::new("check missing required 'R'")))? {
             J::Str(s) => rel_of(&cx.eval_str(s)?)?,
             J::Arr(rows) => Rel::from_matrix(&rows.iter().map(|r| r.arr().iter().map(|x| x.int() == Some(1)).collect()).collect::<Vec<_>>())?,
             _ => return m("bad R"),
@@ -1170,7 +1178,7 @@ fn m_process(c: &J) -> R<()> {
     let dyn_ = dynamics(c)?;
 
     if let Some(r) = c.get("run") {
-        let inputs: Vec<GrowInput> = r.get("inputs").unwrap().arr().iter().map(mk_input).collect::<R<_>>()?;
+        let inputs: Vec<GrowInput> = r.get("inputs").ok_or_else(|| Fail::F(crate::FormatError::new("run missing required 'inputs'")))?.arr().iter().map(mk_input).collect::<R<_>>()?;
         let t = run(&p, &inputs)?;
         if let Some(ex) = r.get("expect") {
             let s = &t.state;
@@ -1592,8 +1600,8 @@ pub fn check(c: &J) -> R<()> {
         }
         "conv_pair" => {
             let cx = new_ctx(c)?;
-            let pv = cx.eval_str(c.get("P").unwrap().str())?;
-            let CV::Strict(sv) = cx.eval_str(c.get("S").unwrap().str())? else {
+            let pv = cx.eval_str(c.get("P").ok_or_else(|| Fail::F(crate::FormatError::new("check missing required 'P'")))?.str())?;
+            let CV::Strict(sv) = cx.eval_str(c.get("S").ok_or_else(|| Fail::F(crate::FormatError::new("check missing required 'S'")))?.str())? else {
                 return kerr(ErrorCode::UncertifiedOrder, "conv_pair: S must be a StrictOrder");
             };
             conv_pair(need_order(&pv)?, &sv)?;

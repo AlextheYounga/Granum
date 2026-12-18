@@ -1,8 +1,8 @@
 # granum_check — judge one claim with granum_kernel (v0.2)
 
 `granum_check` reads **one** suite entry (a JSON object of the same shape as one item of
-`entries` or `format_tests` in `schema_v0.2/wildberger_suite_v0.2.json` or
-`schema_v0.2/causal_suite_v02_preview.json`). It judges the entry with the same code the
+`entries` or `format_tests` in `tests/wildberger_suite.json` or
+`tests/causal_sets/causal_set_suite.json`). It judges the entry with the same code the
 conformance harness uses and prints **exactly one line** of JSON to stdout. The judging
 code is not reimplemented: both the CLI binary and the conformance test harnesses call the
 shared `granum_kernel::checker` module (`src/checker/`).
@@ -62,7 +62,7 @@ harness counts the refusal as correct. For an ordinary claim with no stated expe
 Pass (Wildberger RT-01):
 
 ```sh
-$ python3 -c "import json;print(json.dumps(json.load(open('../schema_v0.2/wildberger_suite_v0.2.json'))['entries'][0]))" | target/release/granum_check
+$ python3 -c "import json;print(json.dumps(json.load(open('../tests/wildberger_suite.json'))['entries'][0]))" | target/release/granum_check
 {"verdict":"pass","tag":null,"path":null,"reason":"claim verified exactly by the kernel","matches_expected":null,"expected":null,"partial":false,"id":"RT-01","suite":"wildberger","kernel":"granum v0.2"}
 $ echo $?
 0
@@ -71,7 +71,7 @@ $ echo $?
 Reject (Wildberger RJ-49, a StrictOrder put into an Order slot):
 
 ```sh
-$ python3 -c "import json;print(json.dumps([e for e in json.load(open('../schema_v0.2/wildberger_suite_v0.2.json'))['entries'] if e['id']=='RJ-49'][0]))" | target/release/granum_check
+$ python3 -c "import json;print(json.dumps([e for e in json.load(open('../tests/wildberger_suite.json'))['entries'] if e['id']=='RJ-49'][0]))" | target/release/granum_check
 {"verdict":"reject","tag":"KindMismatch","path":"order.R","reason":"kernel rejected the claim: KindMismatch: order.R: takes an Order, got a StrictOrder","matches_expected":true,"expected":"KindMismatch[order.R: takes an Order, got a StrictOrder]","partial":false,"id":"RJ-49","suite":"wildberger","kernel":"granum v0.2"}
 $ echo $?
 0

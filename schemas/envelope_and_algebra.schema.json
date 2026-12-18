@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:universal-lang:kernel-suite:v0.2:envelope-and-algebra",
+  "$id": "urn:granum:kernel-suite:v0.2:envelope-and-algebra",
   "title": "Kernel test-suite schema v0.2 (draft r2): common envelope + algebra half",
   "description": "Co-written v0.2 closed schema for KERNEL_SPEC_v0.1.1 test entries (spec sha256 2061e17e2c8d83ccc3dbe0970ef4fd2034ea28a0d3386ec97822b447320091cb), revision r2 applying the spec author's v0.2 rulings of 2026-10-23 (order.expect and order literals as revised at 18:21). This half: suite file, entry and format-test envelope, claim discriminator, shared fields and the algebra claims. Every object is closed. Per ruling 4 these claim schemas define each method's field list. The $defs listed in x-placeholders are owned by the causal-set schema half and are intentionally NOT defined here.",
   "x-placeholders": {

@@ -117,14 +117,14 @@ trait Dom: ExactField + fmt::Display {
     }
 }
 
-fn parse_rat_str(s: &str) -> Option<Rat> {
+fn parse_rat_str(s: &str) -> KResult<Rat> {
     match s.split_once('/') {
         Some((n, d)) => {
-            let num = crate::BigInt::from_decimal(n.trim()).ok()?;
-            let den = crate::BigInt::from_decimal(d.trim()).ok()?;
-            Rat::ratio_big(num, den).ok()
+            let num = crate::BigInt::from_decimal(n.trim())?;
+            let den = crate::BigInt::from_decimal(d.trim())?;
+            Rat::ratio_big(num, den)
         }
-        None => crate::BigInt::from_decimal(s.trim()).ok().map(Rat::from_bigint),
+        None => crate::BigInt::from_decimal(s.trim()).map(Rat::from_bigint),
     }
 }
 
@@ -135,14 +135,11 @@ impl Dom for QW {
                 if s.contains('.') || s.contains('e') || s.contains('E') {
                     return Err(KernelError::new(ErrorCode::FloatLiteral, format!("float/decimal literal {v:?} is forbidden")));
                 }
-                parse_rat_str(s)
+                parse_rat_str(s)?
             }
-            _ => None,
+            _ => return Err(KernelError::new(ErrorCode::NotInGrain, format!("non-numeric rational literal {v:?}"))),
         };
-        match r {
-            Some(r) => chk(*c, r),
-            None => Err(KernelError::new(ErrorCode::Overflow, format!("literal {v:?} does not fit the 1024-bit BigInt backing"))),
-        }
+        chk(*c, r)
     }
     fn to_int(&self) -> Option<i128> {
         self.r.is_integer().then(|| self.r.num_i128()).flatten()
@@ -241,10 +238,17 @@ fn div<F: Dom>(a: &F, b: &F) -> R<F> {
     }
 }
 
-fn pow<F: Dom>(c: &F::Ctx, a: &F, n: usize) -> R<F> {
+fn pow<F: Dom>(c: &F::Ctx, a: &F, mut n: usize) -> R<F> {
+    let mut base = a.clone();
     let mut r = F::from_int(c, 1)?;
-    for _ in 0..n {
-        r = r.mul(a)?;
+    while n > 0 {
+        if n & 1 == 1 {
+            r = r.mul(&base)?;
+        }
+        n >>= 1;
+        if n > 0 {
+            base = base.mul(&base)?;
+        }
     }
     Ok(r)
 }
@@ -322,7 +326,8 @@ impl<F: Dom> Ev<'_, F> {
 
     fn call(&self, name: &str, a: &[V<F>]) -> R<V<F>> {
         let c = self.c;
-        let f = |i: usize| flat(&a[i]);
+        let arg = |i: usize| a.get(i).ok_or_else(|| Fail::Format(FormatError::new(format!("{name}: missing argument {i}"))));
+        let f = |i: usize| flat(arg(i)?);
         let s = |x: F| Ok(V::S(x));
         use crate::Colour as C;
         match name {
@@ -343,37 +348,40 @@ impl<F: Dom> Ev<'_, F> {
             "sline_b" => s(chromo::sline_b(&f(0)?, &f(1)?)?),
             "sline_r" => s(chromo::sline_r(&f(0)?, &f(1)?)?),
             "sline_g" => s(chromo::sline_g(&f(0)?, &f(1)?)?),
-            "dotm" => s(chromo::dot(chromo::Form::Matrix(&matrix(&a[0])?), &f(1)?, &f(2)?)?),
-            "qm" => s(chromo::quadrance(chromo::Form::Matrix(&matrix(&a[0])?), &f(1)?, &f(2)?)?),
-            "spm" => s(chromo::spread(chromo::Form::Matrix(&matrix(&a[0])?), &f(1)?, &f(2)?, ErrorCode::NullLine)?),
+            "dotm" => s(chromo::dot(chromo::Form::Matrix(&matrix(arg(0)?)?), &f(1)?, &f(2)?)?),
+            "qm" => s(chromo::quadrance(chromo::Form::Matrix(&matrix(arg(0)?)?), &f(1)?, &f(2)?)?),
+            "spm" => s(chromo::spread(chromo::Form::Matrix(&matrix(arg(0)?)?), &f(1)?, &f(2)?, ErrorCode::NullLine)?),
             "projq" => {
-                s(chromo::spread(chromo::Form::Matrix(&matrix(&a[0])?), &f(1)?, &f(2)?, ErrorCode::NullPoint)?)
+                s(chromo::spread(chromo::Form::Matrix(&matrix(arg(0)?)?), &f(1)?, &f(2)?, ErrorCode::NullPoint)?)
             }
-            "projS" => s(chromo::projS(&matrix(&a[0])?, &f(1)?, &f(2)?, &f(3)?)?),
+            "projS" => s(chromo::projS(&matrix(arg(0)?)?, &f(1)?, &f(2)?, &f(3)?)?),
             "fact" => {
-                let n = nat_arg(&a[0])?;
+                let n = nat_arg(arg(0)?)?;
                 let mut r = F::from_int(c, 1)?;
                 for k in 2..=n {
                     r = r.mul(&F::from_int(c, k as i128)?)?;
+                    if r.is_zero() {
+                        break;
+                    }
                 }
                 s(r)
             }
             "binom" => {
-                let b = poly::binom(nat_arg(&a[0])? as u64, nat_arg(&a[1])? as u64)?;
+                let b = poly::binom(nat_arg(arg(0)?)? as u64, nat_arg(arg(1)?)? as u64)?;
                 s(F::from_int(c, i128::try_from(b).map_err(|_| Fail::Unsupported("binom > i128".into()))?)?)
             }
             "poly" => Ok(vecv(poly::strip(a.iter().map(scalar).collect::<R<Vec<F>>>()?))),
             "padd" => Ok(vecv(poly::padd(c, &f(0)?, &f(1)?)?)),
             "pmul" => Ok(vecv(poly::pmul(c, &f(0)?, &f(1)?)?)),
-            "pscale" => Ok(vecv(poly::pscale(&scalar(&a[0])?, &f(1)?)?)),
-            "peval" => s(poly::peval(c, &f(0)?, &scalar(&a[1])?)?),
+            "pscale" => Ok(vecv(poly::pscale(&scalar(arg(0)?)?, &f(1)?)?)),
+            "peval" => s(poly::peval(c, &f(0)?, &scalar(arg(1)?)?)?),
             "pcomp" => Ok(vecv(poly::pcomp(c, &f(0)?, &f(1)?)?)),
-            "psubd" => Ok(vecv(poly::psubd(c, &f(0)?, nat_arg(&a[1])?)?)),
+            "psubd" => Ok(vecv(poly::psubd(c, &f(0)?, nat_arg(arg(1)?)?)?)),
             "pderiv" => Ok(vecv(poly::pderiv(c, &f(0)?)?)),
             "ptaylor" => Ok(V::L(poly::ptaylor(c, &f(0)?)?.into_iter().map(vecv).collect())),
-            "strunc" => Ok(vecv(poly::strunc(&f(0)?, nat_arg(&a[1])?))),
-            "scomp" => Ok(vecv(poly::scomp(c, &f(0)?, &f(1)?, nat_arg(&a[2])?)?)),
-            "sinv" => Ok(vecv(poly::sinv(c, &f(0)?, nat_arg(&a[1])?)?)),
+            "strunc" => Ok(vecv(poly::strunc(&f(0)?, nat_arg(arg(1)?)?))),
+            "scomp" => Ok(vecv(poly::scomp(c, &f(0)?, &f(1)?, nat_arg(arg(2)?)?)?)),
+            "sinv" => Ok(vecv(poly::sinv(c, &f(0)?, nat_arg(arg(1)?)?)?)),
             other => Err(Fail::Unsupported(format!("function {other}"))),
         }
     }
@@ -658,7 +666,7 @@ fn m_compute_typed(c: &J) -> R<()> {
         });
     }
     for l in c.get("let").map(J::arr).unwrap_or(&[]) {
-        let (name, src) = (l.arr()[0].str().to_string(), l.arr()[1].str());
+        let pair = l.arr(); if pair.len() != 2 { return Err(Fail::Format(FormatError::new("let entry must be a [name, expr] pair"))); } let (name, src) = (pair[0].str().to_string(), pair[1].str());
         let v = typed_ev(&env, &parse_expr_alg(src)?)?;
         if let (Some(d), TV::S(z)) = (types.get("declare").and_then(|d| d.get(&name)), &v) {
             if let Some(k) = d.get("kind") {
@@ -759,10 +767,9 @@ impl fmt::Display for SymQ {
 impl Dom for SymQ {
     fn lit(c: &Rc<SymCtx>, v: &J) -> KResult<SymQ> {
         let r = match v {
-            J::Num(s) | J::Str(s) => parse_rat_str(s),
-            _ => None,
-        }
-        .ok_or_else(|| KernelError::new(ErrorCode::Overflow, format!("literal {v:?} does not fit the i128 backing")))?;
+            J::Num(s) | J::Str(s) => parse_rat_str(s)?,
+            _ => return Err(KernelError::new(ErrorCode::NotInGrain, format!("non-numeric rational literal {v:?}"))),
+        };
         Ok(SymQ { f: mpoly::RatFn::poly(mpoly::Poly::constant(r))?, c: c.clone() })
     }
     fn to_int(&self) -> Option<i128> {
@@ -836,7 +843,7 @@ fn sym_env(c: &J) -> R<SymEnv> {
             return Err(Fail::Format(FormatError::new("certificate.factorization.of must be one of the claim's nonzero hypotheses")));
         }
         let k = fc.get("c").map_or(Some(Rat::ONE), |k| match k {
-            J::Num(s) | J::Str(s) => parse_rat_str(s),
+            J::Num(s) | J::Str(s) => parse_rat_str(s).ok(),
             _ => None,
         });
         let k = k.ok_or_else(|| Fail::Format(FormatError::new("factorization.c must be a number")))?;
@@ -1002,7 +1009,7 @@ fn m_sos(c: &J) -> R<()> {
     let uses = cert.get("uses_hypotheses").map(J::arr).unwrap_or(&[]).iter().map(|u| ev(u.str())).collect::<R<_>>()?;
     let sc = mpoly::SosCert { multiplier, multiplier_sos, squares: sos_terms(&se, cert.get("squares"))?, constraints, uses_hypotheses: uses };
     let declared: Vec<mpoly::RatFn<Rat>> = se.nonzero.iter().map(|x| x.f.clone()).collect();
-    for t in c.get("claims_nonneg").unwrap().arr() {
+    for t in c.get("claims_nonneg").ok_or_else(|| Fail::Format(FormatError::new("sos: missing required 'claims_nonneg'")))?.arr() {
         mpoly::sos_check(&ev(t.str())?, &sc, &declared)?;
     }
     Ok(())
@@ -1107,7 +1114,7 @@ fn run_lets_v02<F: Dom>(
 ) -> R<()> {
     use crate::library::estcmp::{self, Span};
     for l in lets.arr() {
-        let (name, src) = (l.arr()[0].str().to_string(), l.arr()[1].str());
+        let pair = l.arr(); if pair.len() != 2 { return Err(Fail::Format(FormatError::new("let entry must be a [name, expr] pair"))); } let (name, src) = (pair[0].str().to_string(), pair[1].str());
         let e = parse_expr_alg(src)?;
         if let E::Call(f, args) = &e {
             if COMPARISONS.contains(&f.as_str()) {
@@ -1170,9 +1177,35 @@ fn compute<F: Dom>(ctx: &F::Ctx, c: &J) -> R<()> {
         }
     }
     // `nonzero` hypotheses on concrete values are checked, not assumed.
+    let mut nz_vals: Vec<F> = Vec::new();
     for h in c.get("nonzero").map(J::arr).unwrap_or(&[]) {
-        if scalar(&eval(ctx, &env, h.str())?)?.is_zero() {
+        let v = scalar(&eval(ctx, &env, h.str())?)?;
+        if v.is_zero() {
             return mismatch(format!("nonzero hypothesis {} is false", h.str()));
+        }
+        nz_vals.push(v);
+    }
+    // Verify any declared certificate.factorization items against the concrete environment.
+    for fc in c.get("certificate").and_then(|x| x.get("factorization")).map(J::arr).unwrap_or(&[]) {
+        let of_src = fc.get("of").ok_or_else(|| Fail::Format(FormatError::new("certificate.factorization item missing 'of'")))?.str();
+        let of = scalar(&eval(ctx, &env, of_src)?)?;
+        if !nz_vals.iter().any(|z| same(&V::S(z.clone()), &V::S(of.clone()))) {
+            return Err(Fail::Format(FormatError::new("certificate.factorization.of must be one of the claim's nonzero hypotheses")));
+        }
+        let mut prod = match fc.get("c") {
+            Some(j) => F::lit(ctx, j)?,
+            None => F::from_int(ctx, 1)?,
+        };
+        let factors_j = fc.get("factors").ok_or_else(|| Fail::Format(FormatError::new("certificate.factorization item missing 'factors'")))?.arr();
+        for f in factors_j {
+            let fv = scalar(&eval(ctx, &env, f.str())?)?;
+            prod = prod.mul(&fv)?;
+        }
+        if !same(&V::S(prod), &V::S(of)) {
+            return Err(KernelError::new(
+                ErrorCode::CertificateInvalid(crate::CertDetail::Witness),
+                format!("factorization certificate for {of_src} does not multiply out"),
+            ).into());
         }
     }
     if spec_v02_shapes() {
@@ -1212,7 +1245,7 @@ fn grid<F: Dom>(ctx: &F::Ctx, c: &J) -> R<()> {
     // Bounded quantifiers only: every range must be a finite integer box.
     let mut names = Vec::new();
     let mut ranges = Vec::new();
-    for (k, v) in c.get("ranges").unwrap().obj() {
+    for (k, v) in c.get("ranges").ok_or_else(|| Fail::Format(FormatError::new("grid: missing required 'ranges'")))?.obj() {
         match (v.arr().first().and_then(J::int), v.arr().get(1).and_then(J::int)) {
             (Some(lo), Some(hi)) if v.arr().len() == 2 => {
                 names.push(k.clone());
@@ -1223,7 +1256,7 @@ fn grid<F: Dom>(ctx: &F::Ctx, c: &J) -> R<()> {
             }
         }
     }
-    let exp = c.get("expect").unwrap();
+    let exp = c.get("expect").ok_or_else(|| Fail::Format(FormatError::new("grid: missing required 'expect'")))?;
     let want = mpoly::GridCounts {
         checked: exp.get("checked").and_then(J::int).unwrap() as u128,
         skipped: exp.get("skipped").and_then(J::int).unwrap() as u128,
@@ -1360,7 +1393,7 @@ fn gproc<'a, F: Dom>(ctx: &'a F::Ctx, c: &J, cell: &'a std::cell::RefCell<Option
 fn proc_run<F: Dom>(ctx: &F::Ctx, c: &J, runj: &J) -> R<Vec<Vec<String>>> {
     let cell = std::cell::RefCell::new(None);
     let p = gproc::<F>(ctx, c, &cell)?;
-    let steps = runj.get("steps").and_then(J::int).unwrap() as usize;
+    let steps = runj.get("steps").and_then(J::int).ok_or_else(|| Fail::Format(FormatError::new("process.run: missing integer 'steps'")))? as usize;
     let inputs: Vec<Vec<F>> = match runj.get("inputs") {
         Some(xs) => xs.arr().iter().map(|o| p.inames.iter().map(|n| Ok(F::lit(ctx, o.get(n).unwrap())?)).collect::<R<Vec<F>>>()).collect::<R<_>>()?,
         None => vec![vec![]; steps],
@@ -1462,7 +1495,7 @@ fn box_points(ranges: &J) -> (Vec<String>, Vec<Vec<i128>>) {
 fn proc_exhaustive<F: Dom>(ctx: &F::Ctx, c: &J, ex: &J) -> R<()> {
     let cell = std::cell::RefCell::new(None);
     let p = gproc::<F>(ctx, c, &cell)?;
-    let inv = match c.get("invariant").unwrap() {
+    let inv = match c.get("invariant").ok_or_else(|| Fail::Format(FormatError::new("process: missing required 'invariant'")))? {
         // a list (v0.2 always uses one); this runner checks one predicate invariant
         J::Arr(xs) if xs.len() == 1 => &xs[0],
         J::Arr(_) => return Err(Fail::Unsupported("several invariants on a state-box exhaustive".into())),
@@ -1908,7 +1941,7 @@ fn check_lowered(c: &J) -> R<bool> {
         "all" => {
             let mut all = true;
             let mut any = false;
-            for sub in c.get("checks").unwrap().arr() {
+            for sub in c.get("checks").ok_or_else(|| Fail::Format(FormatError::new("all: missing required 'checks'")))?.arr() {
                 match check(sub) {
                     Ok(full) => {
                         any = true;

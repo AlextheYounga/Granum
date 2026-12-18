@@ -261,7 +261,7 @@ fn round4_regressions_liveness_schema_float_format_and_rat_frac() {
 
     // 3. v0.2 compute allows "certificate" key (matching envelope_and_algebra.schema.json).
     let o3 = judge_claim_text(
-        r#"{"id":"C-CERT","kind":"exact","check":{"method":"compute","inputs":{"a":6},"let":[["b","a/2"]],"expect":{"b":3},"certificate":{"factorization":[{"of":"a","factors":["2","3"],"c":1}]}}}"#,
+        r#"{"id":"C-CERT","kind":"exact","check":{"method":"compute","inputs":{"a":6},"nonzero":["a"],"let":[["b","a/2"]],"expect":{"b":3},"certificate":{"factorization":[{"of":"a","factors":["2","3"],"c":1}]}}}"#,
         None,
     );
     assert_eq!(o3.verdict, "pass", "got {o3:?}");
@@ -281,4 +281,44 @@ fn round4_regressions_liveness_schema_float_format_and_rat_frac() {
     );
     assert_eq!(o5.verdict, "reject", "got {o5:?}");
     assert_eq!(o5.tag.as_deref(), Some("LivenessFails"));
+
+    // 6. compute certificate.factorization soundness: bogus witness -> CertificateInvalid[witness], undeclared nonzero -> format_error
+    let o6 = judge_claim_text(
+        r#"{"id":"C-CERT-BAD","kind":"exact","check":{"method":"compute","inputs":{"a":6},"nonzero":["a"],"let":[["b","a/2"]],"expect":{"b":3},"certificate":{"factorization":[{"of":"a","c":1,"factors":["2","999"]}]}}}"#,
+        None,
+    );
+    assert_eq!(o6.verdict, "reject", "got {o6:?}");
+    assert_eq!(o6.tag.as_deref(), Some("CertificateInvalid[witness]"), "got {o6:?}");
+
+    let o7 = judge_claim_text(
+        r#"{"id":"C-CERT-NONZ","kind":"exact","check":{"method":"compute","inputs":{"a":6},"let":[["b","a/2"]],"expect":{"b":3},"certificate":{"factorization":[{"of":"a","c":1,"factors":["2","3"]}]}}}"#,
+        None,
+    );
+    assert_eq!(o7.verdict, "format_error", "got {o7:?}");
+
+    // 7. QW::lit error preservation: "1/0" -> DivisionByZero, "abc" -> NotInGrain (not Overflow)
+    let o8 = judge_claim_text(
+        r#"{"id":"QW-DIV0","kind":"exact","check":{"method":"compute","inputs":{"a":"1/0"},"expect":{"a":0}}}"#,
+        None,
+    );
+    assert_eq!(o8.verdict, "reject", "got {o8:?}");
+    assert_eq!(o8.tag.as_deref(), Some("DivisionByZero"), "got {o8:?}");
+
+    let o9 = judge_claim_text(
+        r#"{"id":"QW-BAD","kind":"exact","check":{"method":"compute","inputs":{"a":"abc"},"expect":{"a":0}}}"#,
+        None,
+    );
+    assert_eq!(o9.verdict, "reject", "got {o9:?}");
+    assert_eq!(o9.tag.as_deref(), Some("NotInGrain"), "got {o9:?}");
+
+    // 8. Malformed grid/sos/let/arity claims return format_error (not internal_error panic)
+    for bad in [
+        r#"{"id":"G-BAD","kind":"exact","check":{"method":"grid","expect":{"checked":0,"skipped":0}}}"#,
+        r#"{"id":"S-BAD","kind":"exact","check":{"method":"sos","vars":["x"]}}"#,
+        r#"{"id":"L-BAD","kind":"exact","check":{"method":"compute","let":[["x"]]}}"#,
+        r#"{"id":"A-BAD","kind":"exact","check":{"method":"compute","let":[["q","Q_b([1, 2])"]]}}"#,
+    ] {
+        let out = judge_claim_text(bad, None);
+        assert_eq!(out.verdict, "format_error", "expected format_error for {bad}, got {out:?}");
+    }
 }

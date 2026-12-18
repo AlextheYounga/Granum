@@ -96,14 +96,13 @@ Drop that apparatus and build directly around finite types, declared grains and 
 
 We want to be completely transparent about where the current `v0.2` prototype stands relative to that target:
 
-- **Core kernel primitives (`rust/src/kernel/`):** `3,770` lines of zero-dependency, `#![forbid(unsafe_code)]`, float-free Rust (including our stack-allocated 1024-bit finite `BigInt`).
+- **Core kernel primitives (`rust/src/kernel/`):** `3,775` lines of zero-dependency, `#![forbid(unsafe_code)]`, float-free Rust (including our stack-allocated 1024-bit finite `BigInt`).
 - **Exact math & certificate library (`rust/src/library/`):** `3,480` lines (`Rat`, multivariate polynomials & SOS checking, chromogeometry, finite orders, causal-set growth, `Est` registry & comparisons).
-- **Unified JSON claim checker & CLI (`rust/src/checker/` + CLI):** `5,998` lines.
-- **Full end-to-end `granum_check` TCB today:** **`13,248` lines.**
+- **Unified JSON claim checker & CLI (`rust/src/checker/` + CLI):** `6,039` lines.
+- **Full end-to-end `granum_check` TCB today:** **`13,294` lines.**
 
 Right now, `granum_check` is a closed-menu certificate checker whose end-to-end TCB is larger than Lean's C++ kernel because domains like causal sets, chromogeometry, and `Est` comparisons are implemented as Rust modules rather than user-defined Granum libraries. Moving toward the smaller, uniform target kernel requires implementing the static elaborator for Granum's `fold`-only total core language (`KERNEL_SPEC_v0.1.1.md` §2.5) and quantifier-free induction (§10 Q3), so those domains move *above* the trusted kernel as ordinary library code.
 
 Nor should we overstate what a small kernel solves. In any serious mathematical language, the trusted kernel is roughly 10% of the engineering work; the other 90%—parsing, elaboration, symbolic width inference, proof automation, and reusable libraries—still has to be built carefully on top of it. Starting from a dedicated Rust kernel does not eliminate that 90%, but it ensures every layer is built on a foundation that matches our mathematics rather than fighting an infinitary kernel at every step.
 
 Lean still has one sensible role: **outside** Granum, as an external bridge if we ever want to formalize meta-theorems about Granum's kernel for a mainstream mathematical audience. As the foundation itself, however, it solves the wrong problem on the wrong assumptions.
-What Changed in This Rewrite

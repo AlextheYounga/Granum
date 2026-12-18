@@ -543,13 +543,18 @@ impl fmt::Display for BigInt {
         const CHUNK: u64 = 1_000_000_000_000_000_000;
         let mut cur = self.abs();
         let divisor = BigInt::from_u128(u128::from(CHUNK));
-        let mut parts = Vec::new();
+        // 2^1024 - 1 < 10^309, so at most 18 base-10^18 chunks (zero heap allocation).
+        let mut parts = [0u64; 18];
+        let mut len: usize = 0;
         while !cur.is_zero() {
             let (ql, rl) = div_rem_mag(&cur, &divisor);
-            parts.push(limb_at(&rl, 0));
+            if let Some(slot) = parts.get_mut(len) {
+                *slot = limb_at(&rl, 0);
+                len = len.saturating_add(1);
+            }
             cur = from_parts(false, ql);
         }
-        if let Some((&top, rest)) = parts.split_last() {
+        if let Some((&top, rest)) = parts.get(..len).and_then(<[u64]>::split_last) {
             write!(f, "{top}")?;
             for &p in rest.iter().rev() {
                 write!(f, "{p:018}")?;

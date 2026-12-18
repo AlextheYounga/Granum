@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:universal-lang:kernel-suite:v0.2:causal",
+  "$id": "urn:granum:kernel-suite:v0.2:causal",
   "title": "Kernel test-suite schema v0.2 (draft): causal-set half",
   "description": "Causal-set half of the co-written v0.2 closed schema for KERNEL_SPEC_v0.1.1 test entries (spec sha256 2061e17e2c8d83ccc3dbe0970ef4fd2034ea28a0d3386ec97822b447320091cb). This is a $defs fragment: it is combined with envelope_and_algebra.schema.json by merging the two $defs maps into one document (matching how the two schema halves are merged), so every #/$defs/<name> ref below resolves in the merged document. It defines exactly the names in x-placeholders plus helper defs (with no name collisions) and proposal defs (proposed_*) for v0.2 updates. Every object is closed; maps constrain their keys. No def uses the JSON number type, so a JSON float is a format error everywhere.",
   "x-defines-placeholders": [
