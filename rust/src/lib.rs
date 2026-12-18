@@ -56,7 +56,11 @@ mod source_scan {
     const SOURCES: &[(&str, &str)] = &[
         ("lib.rs", include_str!("lib.rs")),
         ("kernel/mod.rs", include_str!("kernel/mod.rs")),
-        ("kernel/bigint.rs", include_str!("kernel/bigint.rs")),
+        ("kernel/bigint/mod.rs", include_str!("kernel/bigint/mod.rs")),
+        ("kernel/bigint/arithmetic.rs", include_str!("kernel/bigint/arithmetic.rs")),
+        ("kernel/bigint/division.rs", include_str!("kernel/bigint/division.rs")),
+        ("kernel/bigint/limbs.rs", include_str!("kernel/bigint/limbs.rs")),
+        ("kernel/bigint/traits.rs", include_str!("kernel/bigint/traits.rs")),
         ("kernel/error.rs", include_str!("kernel/error.rs")),
         ("kernel/estimate.rs", include_str!("kernel/estimate.rs")),
         ("kernel/finset.rs", include_str!("kernel/finset.rs")),
@@ -76,7 +80,12 @@ mod source_scan {
         ("library/estcmp.rs", include_str!("library/estcmp.rs")),
         ("library/estreg.rs", include_str!("library/estreg.rs")),
         ("library/field.rs", include_str!("library/field.rs")),
-        ("library/mpoly.rs", include_str!("library/mpoly.rs")),
+        ("library/mpoly/mod.rs", include_str!("library/mpoly/mod.rs")),
+        ("library/mpoly/grid.rs", include_str!("library/mpoly/grid.rs")),
+        ("library/mpoly/nz.rs", include_str!("library/mpoly/nz.rs")),
+        ("library/mpoly/poly.rs", include_str!("library/mpoly/poly.rs")),
+        ("library/mpoly/ratfn.rs", include_str!("library/mpoly/ratfn.rs")),
+        ("library/mpoly/sos.rs", include_str!("library/mpoly/sos.rs")),
         ("library/growth.rs", include_str!("library/growth.rs")),
         ("library/zmod.rs", include_str!("library/zmod.rs")),
         ("library/orders.rs", include_str!("library/orders.rs")),
@@ -85,9 +94,42 @@ mod source_scan {
         ("library/rat.rs", include_str!("library/rat.rs")),
         ("format.rs", include_str!("format.rs")),
         ("checker/mod.rs", include_str!("checker/mod.rs")),
-        ("checker/common.rs", include_str!("checker/common.rs")),
-        ("checker/algebra.rs", include_str!("checker/algebra.rs")),
-        ("checker/causal.rs", include_str!("checker/causal.rs")),
+        ("checker/common/mod.rs", include_str!("checker/common/mod.rs")),
+        ("checker/common/closed.rs", include_str!("checker/common/closed.rs")),
+        ("checker/common/construct.rs", include_str!("checker/common/construct.rs")),
+        ("checker/common/expr.rs", include_str!("checker/common/expr.rs")),
+        ("checker/common/json.rs", include_str!("checker/common/json.rs")),
+        ("checker/common/paths.rs", include_str!("checker/common/paths.rs")),
+        ("checker/common/spec.rs", include_str!("checker/common/spec.rs")),
+        ("checker/common/v02.rs", include_str!("checker/common/v02.rs")),
+        ("checker/common/validate.rs", include_str!("checker/common/validate.rs")),
+        ("checker/algebra/mod.rs", include_str!("checker/algebra/mod.rs")),
+        ("checker/algebra/compute.rs", include_str!("checker/algebra/compute.rs")),
+        ("checker/algebra/dispatch.rs", include_str!("checker/algebra/dispatch.rs")),
+        ("checker/algebra/domains.rs", include_str!("checker/algebra/domains.rs")),
+        ("checker/algebra/eval.rs", include_str!("checker/algebra/eval.rs")),
+        ("checker/algebra/grid.rs", include_str!("checker/algebra/grid.rs")),
+        ("checker/algebra/order.rs", include_str!("checker/algebra/order.rs")),
+        ("checker/algebra/process.rs", include_str!("checker/algebra/process.rs")),
+        ("checker/algebra/process_search.rs", include_str!("checker/algebra/process_search.rs")),
+        ("checker/algebra/sos.rs", include_str!("checker/algebra/sos.rs")),
+        ("checker/algebra/suite.rs", include_str!("checker/algebra/suite.rs")),
+        ("checker/algebra/symbolic.rs", include_str!("checker/algebra/symbolic.rs")),
+        ("checker/algebra/typed.rs", include_str!("checker/algebra/typed.rs")),
+        ("checker/algebra/value.rs", include_str!("checker/algebra/value.rs")),
+        ("checker/algebra/zmod.rs", include_str!("checker/algebra/zmod.rs")),
+        ("checker/causal/mod.rs", include_str!("checker/causal/mod.rs")),
+        ("checker/causal/builtins.rs", include_str!("checker/causal/builtins.rs")),
+        ("checker/causal/compare.rs", include_str!("checker/causal/compare.rs")),
+        ("checker/causal/eval.rs", include_str!("checker/causal/eval.rs")),
+        ("checker/causal/exhaustive.rs", include_str!("checker/causal/exhaustive.rs")),
+        ("checker/causal/live.rs", include_str!("checker/causal/live.rs")),
+        ("checker/causal/math.rs", include_str!("checker/causal/math.rs")),
+        ("checker/causal/measure.rs", include_str!("checker/causal/measure.rs")),
+        ("checker/causal/order_identity.rs", include_str!("checker/causal/order_identity.rs")),
+        ("checker/causal/process.rs", include_str!("checker/causal/process.rs")),
+        ("checker/causal/runners.rs", include_str!("checker/causal/runners.rs")),
+        ("checker/causal/values.rs", include_str!("checker/causal/values.rs")),
         ("checker/v03.rs", include_str!("checker/v03.rs")),
     ];
 
@@ -105,17 +147,28 @@ mod source_scan {
         }
     }
 
+    fn count_rs_sources(dir: &std::path::Path) -> usize {
+        let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+        entries
+            .flatten()
+            .map(|entry| {
+                let path = entry.path();
+                if path.is_dir() {
+                    count_rs_sources(&path)
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    1
+                } else {
+                    0
+                }
+            })
+            .sum()
+    }
+
     #[test]
     fn source_list_is_complete() {
         // Guard against adding a module without scanning it.
-        let n = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/kernel"))
-            .map_or(0, |d| d.count())
-            .saturating_add(
-                std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/library")).map_or(0, |d| d.count()),
-            )
-            .saturating_add(
-                std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/checker")).map_or(0, |d| d.count()),
-            );
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let n = ["kernel", "library", "checker"].iter().map(|dir| count_rs_sources(&src.join(dir))).sum::<usize>();
         assert_eq!(n.saturating_add(2), SOURCES.len());
     }
 }

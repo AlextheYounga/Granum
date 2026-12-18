@@ -10,7 +10,7 @@ Layout:
 - `src/kernel/` (trusted): bigint (1024-bit finite exact integer), scalar, grain (incl. `SiteId`, `FormId`), finset, multiset, relation, order (Perm, Order, StrictOrder, Order2D, conv_pair), fp, measure (site-anchored `Pt`, grain-typed `Form`), projection (`Plurality`, `Projection`, ledgers), process, estimate, error.
 - `src/library/`: rat, zmod (Z/n with inverse witnesses), chromo, poly, mpoly (identity / sos / grid checkers and nonzero derivations), primes, orders, estreg, estcmp, growth (sequential growth of causal sets), symmetry (`SymCert`, `TransportCert`, `QtyRat`, presets), abstraction (congruence, nondeterministic quotients, order coarsening, decimation, Alexandrov profiles, vertex transitivity).
 - `src/format.rs`: `FormatError`.
-- `src/checker/`: unified JSON claim checker (`algebra`, `causal`, `common`, `v03` for `symmetry` / `transport` / `abstraction` claims, and semantic router) shared by `granum_check` and the conformance test harnesses (`tests/suite.rs`, `tests/causal.rs`).
+- `src/checker/`: unified JSON claim checker (`algebra/`, `causal/`, `common/`, `v03.rs` for `symmetry` / `transport` / `abstraction` claims, and semantic router) shared by `granum_check` and the conformance test harnesses (`tests/suite.rs`, `tests/causal.rs`).
 - `schema_v0.1.1.json`: the v0.1.1 closed objects, as a JSON Schema (hand-written).
 
 ```sh
@@ -33,12 +33,12 @@ cargo fmt --all -- --check
   unchecked arithmetic/indexing, unwraps/panics, and casts. The remaining
   `too_many_lines`/`cognitive_complexity` lints are `warn`: roughly 26
   existing functions exceed them (long checker dispatchers/parsers in
-  `src/checker/{algebra,common}.rs`, `bigint.rs`, `mpoly.rs`, the
+  `src/checker/{algebra,common}/`, `src/kernel/bigint/`, `src/library/mpoly/`, the
   `format_rules` tests) and splitting them is architectural follow-up.
   Other `warn` debt: `absolute_paths` (qualified `crate::` paths),
   `map_unwrap_or`, `many_single_char_names` (single-letter spec notation),
   `large_types_passed_by_value` (`Rat` is passed by value by design), and
-  two `large_enum_variant` sites (`checker/causal.rs` `CV`; the public
+  two `large_enum_variant` sites (`checker/causal/values.rs` `CV`; the public
   `library::growth::Dynamics` would need a breaking `Box` API change).
 - The `checker/` submodules (`common`, `algebra`, `causal`) still carry
   module-wide inner `#![allow(...)]` for the denied lints, which
