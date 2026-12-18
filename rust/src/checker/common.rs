@@ -1,5 +1,5 @@
-//! Shared test-harness parsers: a minimal JSON reader and the suites'
-//! expression language (no external crates).
+//! Shared test-harness support: serde_json for JSON values and the suites'
+//! expression language.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -12,309 +12,116 @@
     missing_docs
 )]
 
-// ----------------------------------------------------------------------------- JSON
+// ----------------------------------------------------------------------------- JSON (serde_json)
 
-#[derive(Debug, Clone)]
-pub enum J {
-    Null,
-    Bool(bool),
-    Num(String),
-    Str(String),
-    Arr(Vec<J>),
-    Obj(Vec<(String, J)>),
+/// The checker's JSON value type: serde_json's `Value`, reached through serde.
+/// (The hand-written JSON reader that used to live here is gone.)
+pub type J = serde_json::Value;
+
+/// The small accessors the checker uses everywhere; serde_json itself
+/// provides `get`. `obj()` materialises entries in document order
+/// (`preserve_order`), and `int()` keeps the old rule: an integer lexeme
+/// only (`arbitrary_precision` keeps the lexeme), so a JSON float never
+/// reads as an integer and big integers keep every digit.
+pub trait JExt {
+    fn str(&self) -> &str;
+    fn arr(&self) -> &[J];
+    fn obj(&self) -> Vec<(&String, &J)>;
+    fn int(&self) -> Option<i128>;
 }
 
-impl J {
-    pub fn get(&self, k: &str) -> Option<&J> {
+impl JExt for J {
+    fn str(&self) -> &str {
         match self {
-            J::Obj(kv) => kv.iter().find(|(a, _)| a == k).map(|(_, v)| v),
-            _ => None,
-        }
-    }
-    pub fn str(&self) -> &str {
-        match self {
-            J::Str(s) => s,
+            J::String(s) => s,
             _ => "",
         }
     }
-    pub fn arr(&self) -> &[J] {
+    fn arr(&self) -> &[J] {
         match self {
-            J::Arr(a) => a,
+            J::Array(a) => a,
             _ => &[],
         }
     }
-    pub fn obj(&self) -> &[(String, J)] {
+    fn obj(&self) -> Vec<(&String, &J)> {
         match self {
-            J::Obj(o) => o,
-            _ => &[],
+            J::Object(o) => o.iter().collect(),
+            _ => Vec::new(),
         }
     }
-    pub fn int(&self) -> Option<i128> {
+    fn int(&self) -> Option<i128> {
         match self {
-            J::Num(s) => s.parse().ok(),
+            J::Number(n) => n.to_string().parse().ok(),
             _ => None,
         }
     }
 }
 
-/// Maximum nesting depth for JSON values and expression ASTs (prevents stack overflow).
+/// Maximum nesting depth for expression ASTs (prevents stack overflow).
+/// JSON nesting is bounded by serde_json's own recursion limit.
 const MAX_PARSE_DEPTH: usize = 128;
 
-pub struct P<'a> {
-    pub s: &'a [u8],
-    pub i: usize,
-    pub depth: usize,
-}
-
-impl P<'_> {
-    /// Strict RFC 8259 whitespace: SP (0x20), HTAB (0x09), LF (0x0A), CR (0x0D).
-    pub fn ws(&mut self) {
-        while self.i < self.s.len() && matches!(self.s[self.i], b' ' | b'\t' | b'\r' | b'\n') {
-            self.i += 1;
-        }
-    }
-
-    pub fn val(&mut self) -> J {
-        self.try_val().expect("valid json")
-    }
-
-    fn parse_u_escape(&mut self) -> Result<u16, String> {
-        let hex_bytes = self
-            .s
-            .get(self.i + 1..self.i + 5)
-            .ok_or_else(|| "truncated \\u escape in JSON string".to_string())?;
-        if !hex_bytes.iter().all(u8::is_ascii_hexdigit) {
-            return Err("invalid hex digit in \\u escape".into());
-        }
-        let h = std::str::from_utf8(hex_bytes).map_err(|_| "invalid UTF-8 in \\u escape".to_string())?;
-        let code = u16::from_str_radix(h, 16).map_err(|_| format!("invalid hex in \\u escape: {h}"))?;
-        self.i += 4;
-        Ok(code)
-    }
-
-    pub fn try_val(&mut self) -> Result<J, String> {
-        self.ws();
-        let b = *self.s.get(self.i).ok_or_else(|| "unexpected end of JSON input".to_string())?;
-        match b {
-            b'{' => {
-                if self.depth >= MAX_PARSE_DEPTH {
-                    return Err(format!("JSON nesting depth exceeds limit {MAX_PARSE_DEPTH}"));
-                }
-                self.depth += 1;
-                self.i += 1;
-                let mut kv: Vec<(String, J)> = Vec::new();
-                let mut first = true;
-                let res = loop {
-                    self.ws();
-                    let Some(&next) = self.s.get(self.i) else {
-                        break Err("unterminated JSON object".to_string());
-                    };
-                    if next == b'}' {
-                        self.i += 1;
-                        break Ok(J::Obj(kv));
-                    }
-                    if !first {
-                        if next != b',' {
-                            break Err("expected ',' or '}' in JSON object".into());
-                        }
-                        self.i += 1;
-                        self.ws();
-                    }
-                    first = false;
-                    let k = match self.try_val() {
-                        Ok(J::Str(k)) => k,
-                        Ok(_) => break Err("JSON object key must be a string".into()),
-                        Err(e) => break Err(e),
-                    };
-                    if kv.iter().any(|(existing, _)| existing == &k) {
-                        break Err(format!("duplicate JSON object key '{k}'"));
-                    }
-                    self.ws();
-                    if self.s.get(self.i) != Some(&b':') {
-                        break Err("expected ':' after JSON object key".into());
-                    }
-                    self.i += 1;
-                    match self.try_val() {
-                        Ok(v) => kv.push((k, v)),
-                        Err(e) => break Err(e),
-                    }
-                };
-                self.depth -= 1;
-                res
-            }
-            b'[' => {
-                if self.depth >= MAX_PARSE_DEPTH {
-                    return Err(format!("JSON nesting depth exceeds limit {MAX_PARSE_DEPTH}"));
-                }
-                self.depth += 1;
-                self.i += 1;
-                let mut a = Vec::new();
-                let mut first = true;
-                let res = loop {
-                    self.ws();
-                    let Some(&next) = self.s.get(self.i) else {
-                        break Err("unterminated JSON array".to_string());
-                    };
-                    if next == b']' {
-                        self.i += 1;
-                        break Ok(J::Arr(a));
-                    }
-                    if !first {
-                        if next != b',' {
-                            break Err("expected ',' or ']' in JSON array".into());
-                        }
-                        self.i += 1;
-                        self.ws();
-                    }
-                    first = false;
-                    match self.try_val() {
-                        Ok(v) => a.push(v),
-                        Err(e) => break Err(e),
-                    }
-                };
-                self.depth -= 1;
-                res
-            }
-            b'"' => {
-                self.i += 1;
-                let mut out = Vec::new();
-                loop {
-                    let ch = *self.s.get(self.i).ok_or_else(|| "unterminated JSON string".to_string())?;
-                    if ch == b'"' {
-                        self.i += 1;
-                        break;
-                    }
-                    if ch == b'\\' {
-                        self.i += 1;
-                        let esc = *self.s.get(self.i).ok_or_else(|| "unterminated JSON escape".to_string())?;
-                        match esc {
-                            b'n' => out.push(b'\n'),
-                            b'r' => out.push(b'\r'),
-                            b't' => out.push(b'\t'),
-                            b'"' => out.push(b'"'),
-                            b'\\' => out.push(b'\\'),
-                            b'/' => out.push(b'/'),
-                            b'b' => out.push(0x08),
-                            b'f' => out.push(0x0c),
-                            b'u' => {
-                                let code = self.parse_u_escape()?;
-                                let c = if (0xD800..=0xDBFF).contains(&code) {
-                                    // High surrogate: must be immediately followed by \uXXXX low surrogate.
-                                    if self.s.get(self.i + 1) != Some(&b'\\') || self.s.get(self.i + 2) != Some(&b'u') {
-                                        return Err("unpaired high UTF-16 surrogate in \\u escape".into());
-                                    }
-                                    self.i += 2; // point at 'u'
-                                    let low = self.parse_u_escape()?;
-                                    if !(0xDC00..=0xDFFF).contains(&low) {
-                                        return Err("invalid low UTF-16 surrogate in \\u escape".into());
-                                    }
-                                    let cp = 0x10000u32 + ((u32::from(code) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
-                                    char::from_u32(cp).ok_or_else(|| "invalid Unicode scalar from surrogate pair".to_string())?
-                                } else if (0xDC00..=0xDFFF).contains(&code) {
-                                    return Err("unpaired low UTF-16 surrogate in \\u escape".into());
-                                } else {
-                                    char::from_u32(u32::from(code)).ok_or_else(|| "invalid Unicode scalar in \\u escape".to_string())?
-                                };
-                                let mut buf = [0u8; 4];
-                                out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
-                            }
-                            other => return Err(format!("invalid JSON escape: \\{}", other as char)),
-                        }
-                    } else if ch < 0x20 {
-                        return Err("unescaped control character in JSON string".into());
-                    } else {
-                        out.push(ch);
-                    }
-                    self.i += 1;
-                }
-                String::from_utf8(out).map(J::Str).map_err(|_| "invalid UTF-8 in JSON string".to_string())
-            }
-            b't' => {
-                if self.s.get(self.i..self.i + 4) == Some(b"true") {
-                    self.i += 4;
-                    Ok(J::Bool(true))
-                } else {
-                    Err("invalid JSON token starting with 't'".into())
-                }
-            }
-            b'f' => {
-                if self.s.get(self.i..self.i + 5) == Some(b"false") {
-                    self.i += 5;
-                    Ok(J::Bool(false))
-                } else {
-                    Err("invalid JSON token starting with 'f'".into())
-                }
-            }
-            b'n' => {
-                if self.s.get(self.i..self.i + 4) == Some(b"null") {
-                    self.i += 4;
-                    Ok(J::Null)
-                } else {
-                    Err("invalid JSON token starting with 'n'".into())
-                }
-            }
-            b'-' | b'0'..=b'9' => {
-                // Strict RFC 8259 number grammar: -? (0 | [1-9][0-9]*) (\.[0-9]+)? ([eE][+-]?[0-9]+)?
-                let st = self.i;
-                if self.s.get(self.i) == Some(&b'-') {
-                    self.i += 1;
-                }
-                match self.s.get(self.i) {
-                    Some(b'0') => {
-                        self.i += 1;
-                        if matches!(self.s.get(self.i), Some(b'0'..=b'9')) {
-                            return Err("invalid JSON number: leading zero".into());
-                        }
-                    }
-                    Some(b'1'..=b'9') => {
-                        self.i += 1;
-                        while matches!(self.s.get(self.i), Some(b'0'..=b'9')) {
-                            self.i += 1;
-                        }
-                    }
-                    _ => return Err("invalid JSON number".into()),
-                }
-                if self.s.get(self.i) == Some(&b'.') {
-                    self.i += 1;
-                    let frac_st = self.i;
-                    while matches!(self.s.get(self.i), Some(b'0'..=b'9')) {
-                        self.i += 1;
-                    }
-                    if self.i == frac_st {
-                        return Err("invalid JSON number: missing fractional digits".into());
-                    }
-                }
-                if matches!(self.s.get(self.i), Some(b'e' | b'E')) {
-                    self.i += 1;
-                    if matches!(self.s.get(self.i), Some(b'+' | b'-')) {
-                        self.i += 1;
-                    }
-                    let exp_st = self.i;
-                    while matches!(self.s.get(self.i), Some(b'0'..=b'9')) {
-                        self.i += 1;
-                    }
-                    if self.i == exp_st {
-                        return Err("invalid JSON number: missing exponent digits".into());
-                    }
-                }
-                let raw = std::str::from_utf8(&self.s[st..self.i]).map_err(|_| "invalid number".to_string())?;
-                Ok(J::Num(raw.to_string()))
-            }
-            other => Err(format!("unexpected JSON byte {:?}", other as char)),
-        }
-    }
-}
-
-/// Non-panicking strict JSON parser: refuses RFC 8259 syntax errors, duplicate
-/// object keys, invalid escapes/surrogates, excessive nesting, and trailing bytes.
+/// Strict JSON parse: serde_json rejects malformed input and trailing data, and
+/// duplicate object keys are rejected explicitly (serde_json alone keeps the last).
 pub fn parse_json_strict(s: &str) -> Result<J, String> {
-    let mut p = P { s: s.as_bytes(), i: 0, depth: 0 };
-    let v = p.try_val()?;
-    p.ws();
-    if p.i < p.s.len() {
-        return Err("trailing characters after the JSON value".into());
+    reject_duplicate_keys(s)?;
+    serde_json::from_str(s).map_err(|e| e.to_string())
+}
+
+/// Escape-aware scan for duplicate keys in any JSON object. Structural errors are
+/// deliberately left to serde_json: this scan only adds the duplicate-key rejection.
+fn reject_duplicate_keys(s: &str) -> Result<(), String> {
+    enum Container {
+        Obj,
+        Arr,
     }
-    Ok(v)
+    let mut stack: Vec<(Container, Vec<&str>)> = Vec::new();
+    let mut expect_key = false;
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                let start = i + 1;
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                if i >= b.len() {
+                    return Ok(()); // unterminated string: serde_json reports it
+                }
+                if let Some((Container::Obj, keys)) = stack.last_mut() {
+                    if expect_key {
+                        let key = &s[start..i];
+                        if keys.contains(&key) {
+                            return Err(format!("duplicate key {key:?} in JSON object"));
+                        }
+                        keys.push(key);
+                        expect_key = false;
+                    }
+                }
+            }
+            b'{' => {
+                stack.push((Container::Obj, Vec::new()));
+                expect_key = true;
+            }
+            b'[' => stack.push((Container::Arr, Vec::new())),
+            b'}' | b']' => {
+                stack.pop();
+                if let Some((Container::Obj, _)) = stack.last() {
+                    expect_key = false;
+                }
+            }
+            b',' => {
+                if let Some((Container::Obj, _)) = stack.last() {
+                    expect_key = true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Ok(())
 }
 
 pub fn parse_json(s: &str) -> J {
@@ -616,8 +423,8 @@ fn is_float(n: &str) -> bool {
 /// An integer, or a rational string "p/q" / "n" with integer parts (no floats).
 fn int_or_ratio(j: &J) -> bool {
     match j {
-        J::Num(n) => !is_float(n),
-        J::Str(s) => {
+        J::Number(n) => !is_float(&n.to_string()),
+        J::String(s) => {
             let ok = |t: &str| {
                 let t = t.trim();
                 let t = t.strip_prefix('-').unwrap_or(t);
@@ -635,13 +442,13 @@ fn int_or_ratio(j: &J) -> bool {
 fn exprs_list(j: Option<&J>, what: &str) -> Result<(), String> {
     match j {
         None => Ok(()),
-        Some(J::Arr(xs)) if xs.iter().all(|x| matches!(x, J::Str(_))) => Ok(()),
+        Some(J::Array(xs)) if xs.iter().all(|x| matches!(x, J::String(_))) => Ok(()),
         Some(_) => Err(format!("{what} must be a list of expression strings")),
     }
 }
 
 fn only(obj: &J, allowed: &[&str], what: &str) -> Result<(), String> {
-    let J::Obj(kv) = obj else { return Err(format!("{what} must be an object")) };
+    let J::Object(kv) = obj else { return Err(format!("{what} must be an object")) };
     let mut bad: Vec<&str> = kv.iter().map(|(k, _)| k.as_str()).filter(|k| !allowed.contains(k)).collect();
     bad.sort_unstable();
     let bad: Vec<String> = bad.iter().map(|k| format!("'{k}'")).collect();
@@ -680,13 +487,13 @@ fn closed_predicate(p: &J) -> Result<(), String> {
     exprs_list(p.get("zero"), "predicate.zero")?;
     exprs_list(p.get("nonzero"), "predicate.nonzero")?;
     if let Some(m) = p.get("member") {
-        if !matches!(m, J::Arr(xs) if xs.iter().all(|x| matches!(x, J::Arr(_)))) {
+        if !matches!(m, J::Array(xs) if xs.iter().all(|x| matches!(x, J::Array(_)))) {
             return Err("predicate.member must be a list of tuples".into());
         }
     }
     let hs: &[J] = match p.get("holds") {
         None => &[],
-        Some(J::Arr(xs)) if xs.iter().all(|x| matches!(x, J::Str(_))) => xs,
+        Some(J::Array(xs)) if xs.iter().all(|x| matches!(x, J::String(_))) => xs,
         Some(_) => return Err("predicate.holds must be a list of calls".into()),
     };
     for h in hs {
@@ -714,9 +521,9 @@ fn closed_predicate(p: &J) -> Result<(), String> {
 
 fn closed_invariant(i: &J) -> Result<(), String> {
     match i {
-        J::Str(_) => Ok(()),
-        J::Arr(xs) => xs.iter().try_for_each(closed_invariant),
-        J::Obj(_) => {
+        J::String(_) => Ok(()),
+        J::Array(xs) => xs.iter().try_for_each(closed_invariant),
+        J::Object(_) => {
             only(i, &["predicate", "name", "over"], "invariant")
                 .map_err(|e| format!("{} not allowed", e.replace("field(s) ", "invariant keys ").replace(" not defined in invariant", "")))?;
             let Some(p) = i.get("predicate") else { return Err("invariant object needs predicate".into()) };
@@ -724,7 +531,7 @@ fn closed_invariant(i: &J) -> Result<(), String> {
             match i.get("over") {
                 None if mentions_r_prev(p) => Err("a two-state predicate (R_prev) needs over = 'step'".into()),
                 None => Ok(()),
-                Some(J::Str(o)) if o == "step" => Ok(()),
+                Some(J::String(o)) if o == "step" => Ok(()),
                 Some(o) => Err(format!("over must be 'step', got {o:?}")),
             }
         }
@@ -759,7 +566,7 @@ pub fn closed_objects(c: &J) -> Result<(), String> {
             }
         }
         if let Some(ex) = c.get("expect") {
-            if !matches!(ex, J::Obj(_)) {
+            if !matches!(ex, J::Object(_)) {
                 return Err("compute.expect must be an object (v0.2)".into());
             }
         }
@@ -787,12 +594,12 @@ pub fn closed_objects(c: &J) -> Result<(), String> {
         }
         match lv.get("starts") {
             None => return Err("live.starts is required".into()),
-            Some(J::Str(s)) if s == "reachable" => {
+            Some(J::String(s)) if s == "reachable" => {
                 if lv.get("states_k_max").is_none() {
                     return Err("starts = 'reachable' requires states_k_max".into());
                 }
             }
-            Some(s @ J::Obj(_)) => {
+            Some(s @ J::Object(_)) => {
                 only(s, &["ranges", "where_zero"], "live.starts")?;
                 exprs_list(s.get("where_zero"), "live.starts.where_zero")?;
             }
@@ -802,15 +609,15 @@ pub fn closed_objects(c: &J) -> Result<(), String> {
             None if closed_process => {}
             Some(_) if closed_process => return Err("a closed process (no input) has one input sequence and omits 'inputs'".into()),
             None => return Err("live: 'inputs' is required for a process with inputs".into()),
-            Some(J::Str(s)) if s == "all" || s == "exists" => {
+            Some(J::String(s)) if s == "all" || s == "exists" => {
                 // a finite input set per state: input_set, or input "stem" | "selection"
-                let enumerated = matches!(c.get("input"), Some(J::Str(k)) if k == "stem" || k == "selection");
+                let enumerated = matches!(c.get("input"), Some(J::String(k)) if k == "stem" || k == "selection");
                 if c.get("input_set").is_none() && !enumerated {
                     return Err(format!("live: inputs = '{s}' needs a declared finite input set (input_set, or input 'stem' | 'selection')"));
                 }
             }
-            Some(J::Str(s)) => return Err(format!("live: inputs = '{s}' is not allowed (all | exists | {{policy}})")),
-            Some(p @ J::Obj(_)) => {
+            Some(J::String(s)) => return Err(format!("live: inputs = '{s}' is not allowed (all | exists | {{policy}})")),
+            Some(p @ J::Object(_)) => {
                 only(p, &["policy"], "live.inputs")?;
                 let name = p.get("policy").map_or("", J::str);
                 if !POLICIES.contains(&name) {
@@ -822,7 +629,7 @@ pub fn closed_objects(c: &J) -> Result<(), String> {
     }
     if let Some(cert) = c.get("certificate") {
         if let Some(ex) = cert.get("exhaustive") {
-            if !matches!(ex, J::Obj(_)) {
+            if !matches!(ex, J::Object(_)) {
                 return Err("exhaustive must be an object".into());
             }
             if ex.get("states_k_max").is_some() {
@@ -838,10 +645,10 @@ pub fn closed_objects(c: &J) -> Result<(), String> {
             }
         }
         if let Some(fz) = cert.get("factorization") {
-            let J::Arr(items) = fz else { return Err("certificate.factorization must be a list".into()) };
+            let J::Array(items) = fz else { return Err("certificate.factorization must be a list".into()) };
             for f in items {
                 only(f, &["of", "c", "factors"], "certificate.factorization item")?;
-                if !matches!(f.get("of"), Some(J::Str(_))) {
+                if !matches!(f.get("of"), Some(J::String(_))) {
                     return Err("factorization item needs 'of' (an expression string)".into());
                 }
                 exprs_list(f.get("factors"), "factorization.factors")?;
@@ -857,7 +664,7 @@ pub fn closed_objects(c: &J) -> Result<(), String> {
             }
         }
         if let Some(u) = cert.get("uses_hypotheses") {
-            if !matches!(u, J::Arr(xs) if xs.iter().all(|x| matches!(x, J::Str(_)))) {
+            if !matches!(u, J::Array(xs) if xs.iter().all(|x| matches!(x, J::String(_)))) {
                 return Err("certificate.uses_hypotheses must be a list of strings".into());
             }
         }
@@ -899,9 +706,9 @@ fn name_ok(n: &str) -> Result<(), String> {
 
 pub(crate) fn no_floats(j: &J, at: &str) -> Result<(), String> {
     match j {
-        J::Num(n) if is_float(n) => Err(format!("JSON float {n} at {at} (v0.2: floats are format errors everywhere)")),
-        J::Arr(xs) => xs.iter().try_for_each(|x| no_floats(x, at)),
-        J::Obj(kv) => kv.iter().try_for_each(|(k, v)| no_floats(v, k)),
+        J::Number(n) if is_float(&n.to_string()) => Err(format!("JSON float {n} at {at} (v0.2: floats are format errors everywhere)")),
+        J::Array(xs) => xs.iter().try_for_each(|x| no_floats(x, at)),
+        J::Object(kv) => kv.iter().try_for_each(|(k, v)| no_floats(v, k)),
         _ => Ok(()),
     }
 }
@@ -937,7 +744,7 @@ fn v02_claim(c: &J) -> Result<(), String> {
             name_ok(v.str())?;
         }
     }
-    if let Some(J::Arr(xs)) = c.get("input") {
+    if let Some(J::Array(xs)) = c.get("input") {
         xs.iter().try_for_each(|v| name_ok(v.str()))?;
     }
     for d in c.get("defs").map(J::arr).unwrap_or(&[]) {
@@ -946,20 +753,20 @@ fn v02_claim(c: &J) -> Result<(), String> {
             name_ok(p.str())?;
         }
     }
-    for (k, sj) in c.get("series").map(J::obj).unwrap_or(&[]) {
+    for (k, sj) in c.get("series").map(J::obj).unwrap_or_default() {
         name_ok(k)?;
         for i in sj.get("indices").map(J::arr).unwrap_or(&[]) {
             name_ok(i.str())?;
         }
     }
     if m == "compute" {
-        for (k, _) in c.get("inputs").map(J::obj).unwrap_or(&[]) {
+        for (k, _) in c.get("inputs").map(J::obj).unwrap_or_default() {
             name_ok(k)?;
         }
     }
     if m == "reject"
         && c.get("expect_error").map(J::str) == Some("CertificateInvalid")
-        && !matches!(c.get("expect_detail"), Some(J::Str(s)) if !s.is_empty())
+        && !matches!(c.get("expect_detail"), Some(J::String(s)) if !s.is_empty())
     {
         return Err("'expect_detail' is a required property for CertificateInvalid (v0.2)".into());
     }
@@ -1038,9 +845,9 @@ pub fn comparison_rules(src: &str) -> Result<(), String> {
 /// format errors, raised before anything is evaluated.
 fn no_ge_gt(j: &J, at: &str) -> Result<(), String> {
     match j {
-        J::Str(s) => comparison_rules(s).map_err(|e| format!("{e} at {at}: {s:?}")),
-        J::Arr(xs) => xs.iter().try_for_each(|x| no_ge_gt(x, at)),
-        J::Obj(kv) => kv.iter().filter(|(k, _)| !FREE_TEXT_KEYS.contains(&k.as_str())).try_for_each(|(k, v)| no_ge_gt(v, k)),
+        J::String(s) => comparison_rules(s).map_err(|e| format!("{e} at {at}: {s:?}")),
+        J::Array(xs) => xs.iter().try_for_each(|x| no_ge_gt(x, at)),
+        J::Object(kv) => kv.iter().filter(|(k, _)| !FREE_TEXT_KEYS.contains(&k.as_str())).try_for_each(|(k, v)| no_ge_gt(v, k)),
         _ => Ok(()),
     }
 }
@@ -1058,11 +865,15 @@ fn slot_names(m: &str) -> &'static [&'static str] {
 pub const ORDER_EXPECT_RESERVED: [&str; 3] = ["R", "tests", "height"];
 
 fn construct_expr(k: &J, at: &str) -> Result<(), String> {
-    let J::Obj(kv) = k else { return Err(format!("{at} must be an object {{perm2d | rule | to_reflexive | to_strict}}")) };
-    let [(key, v)] = kv.as_slice() else { return Err(format!("{at} must have exactly one of perm2d | rule | to_reflexive | to_strict")) };
+    let J::Object(kv) = k else { return Err(format!("{at} must be an object {{perm2d | rule | to_reflexive | to_strict}}")) };
+    let mut entries = kv.iter();
+    let Some((key, v)) = entries.next() else { return Err(format!("{at} must have exactly one of perm2d | rule | to_reflexive | to_strict")) };
+    if entries.next().is_some() {
+        return Err(format!("{at} must have exactly one of perm2d | rule | to_reflexive | to_strict"));
+    }
     match key.as_str() {
         "perm2d" => match v {
-            J::Arr(ps) if ps.len() == 2 && ps.iter().all(|p| matches!(p, J::Arr(xs) if xs.iter().all(|x| x.int().is_some()))) => Ok(()),
+            J::Array(ps) if ps.len() == 2 && ps.iter().all(|p| matches!(p, J::Array(xs) if xs.iter().all(|x| x.int().is_some()))) => Ok(()),
             _ => Err(format!("{at}.perm2d must be [sigma, tau] (two integer lists)")),
         },
         "rule" => {
@@ -1072,7 +883,7 @@ fn construct_expr(k: &J, at: &str) -> Result<(), String> {
             if !CONSTRUCT_RULES.contains(&name) {
                 return Err(format!("{at}.rule: unknown rule '{name}' (registry {CONSTRUCT_RULES:?})"));
             }
-            if v.get("n").and_then(J::int).is_none_or(|n| n < 0) || !matches!(v.get("pairs"), Some(J::Arr(_))) {
+            if v.get("n").and_then(J::int).is_none_or(|n| n < 0) || !matches!(v.get("pairs"), Some(J::Array(_))) {
                 return Err(format!("{at}.rule needs n (int >= 0) and pairs (list)"));
             }
             Ok(())
@@ -1085,15 +896,15 @@ fn construct_expr(k: &J, at: &str) -> Result<(), String> {
 /// Final v0.2 shape rulings (GRANUM_SPEC=0.2 only).
 fn v02_shapes(c: &J, m: &str) -> Result<(), String> {
     if let Some(inv) = c.get("invariant") {
-        let J::Arr(items) = inv else { return Err("invariant is not of type 'array' (v0.2: always a list)".into()) };
+        let J::Array(items) = inv else { return Err("invariant is not of type 'array' (v0.2: always a list)".into()) };
         for it in items {
-            if !matches!(it, J::Obj(_)) {
+            if !matches!(it, J::Object(_)) {
                 return Err(format!("invariant item must be an inline object {{predicate, name?, over?}} (v0.2), got {it:?}"));
             }
         }
     }
     if let Some(st) = c.get("step") {
-        if let J::Obj(_) = st {
+        if let J::Object(_) = st {
             if st.get("map").is_some() {
                 only(st, &["map"], "step {map}")?;
             }
@@ -1117,12 +928,12 @@ fn v02_shapes(c: &J, m: &str) -> Result<(), String> {
             if c.get("perm2d").is_some() {
                 return Err("order.perm2d moved to construct.perm2d (v0.2)".into());
             }
-            if let Some(sf @ J::Obj(_)) = c.get("strict_form") {
+            if let Some(sf @ J::Object(_)) = c.get("strict_form") {
                 only(sf, &["construct"], "order.strict_form")?;
                 construct_expr(sf.get("construct").ok_or("order.strict_form needs construct")?, "order.strict_form.construct")?;
             }
             let bound: Vec<&str> = c.get("let").map(J::arr).unwrap_or(&[]).iter().map(|l| l.arr().first().map_or("", J::str)).collect();
-            for (k, _) in c.get("expect").map(J::obj).unwrap_or(&[]) {
+            for (k, _) in c.get("expect").map(J::obj).unwrap_or_default() {
                 if !ORDER_EXPECT_RESERVED.contains(&k.as_str()) && !bound.contains(&k.as_str()) {
                     return Err(format!("order.expect: '{k}' is neither a reserved key {ORDER_EXPECT_RESERVED:?} nor bound in order.let (v0.2)"));
                 }
@@ -1172,7 +983,7 @@ pub fn v02_envelope(e: &J) -> Result<(), String> {
 #[allow(dead_code)]
 pub fn source_objects(src: Option<&J>) -> Result<(), String> {
     for s in src.map(J::arr).unwrap_or(&[]) {
-        if !matches!(s, J::Obj(_)) {
+        if !matches!(s, J::Object(_)) {
             return Err("source items must be {ref, where} objects, not pairs (v0.2)".into());
         }
         only(s, &["ref", "where"], "source item")?;
@@ -1349,12 +1160,12 @@ pub enum Sealed {
 }
 
 fn bit_matrix(m: &J) -> Result<crate::Rel, SlotErr> {
-    let J::Arr(rows) = m else {
+    let J::Array(rows) = m else {
         return Err(SlotErr::Format("relation matrix must be a 2D array of 0/1 integers".into()));
     };
     let mut mat = Vec::with_capacity(rows.len());
     for r in rows {
-        let J::Arr(cells) = r else {
+        let J::Array(cells) = r else {
             return Err(SlotErr::Format("relation matrix row must be an array of 0/1 integers".into()));
         };
         let mut row = Vec::with_capacity(cells.len());

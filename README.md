@@ -2,7 +2,7 @@
 
 **A deterministic, zero-float verification kernel—and evolving formal language—for discrete, explicit-grain, rational mathematics.**
 
-Granum sits in the space between heavyweight general-purpose proof assistants (Lean, Rocq/Coq, Isabelle) on one side and informal floating-point scientific code on the other. Written in zero-dependency, memory-safe Rust (`#![forbid(unsafe_code)]`), it verifies exact algebraic, geometric, combinatorial, and discrete-process claims using finite certificates—with no floating-point arithmetic, no real numbers, no square roots, and no completed infinities.
+Granum sits in the space between heavyweight general-purpose proof assistants (Lean, Rocq/Coq, Isabelle) on one side and informal floating-point scientific code on the other. Written in memory-safe Rust (`#![forbid(unsafe_code)]`)—the kernel and library are zero-dependency; the JSON checker parses claims with `serde_json`—it verifies exact algebraic, geometric, combinatorial, and discrete-process claims using finite certificates—with no floating-point arithmetic, no real numbers, no square roots, and no completed infinities.
 
 ---
 
@@ -62,7 +62,7 @@ Granum is designed to be practical even for researchers who do not share a stric
 
 ## Quick Start
 
-Requires **Rust 1.85+**. Granum has **zero external crate dependencies**—no network access is needed to build or test.
+Requires **Rust 1.85+**. The kernel and library have **zero external crate dependencies**; the claim checker depends only on `serde_json` (for parsing suite JSON), so a first build needs crates.io access or a cached/vendored copy.
 
 ```sh
 cd rust
@@ -108,8 +108,8 @@ We measure the full end-to-end TCB of `granum_check`—not just the lowest-level
 
 - **Core kernel primitives (`rust/src/kernel/`):** `4,903` lines (including the zero-dependency 1024-bit `BigInt` module)
 - **Exact math & certificate library (`rust/src/library/`):** `5,425` lines (`Rat`, `mpoly`, `chromo`, `symmetry`, `abstraction`, `orders`, `estcmp`, `estreg`, `growth`, `zmod`, `primes`)
-- **JSON claim checker, semantic router & CLI (`rust/src/checker/`, `format.rs`, `lib.rs`, `granum_check.rs`):** `7,516` lines
-- **Total end-to-end `granum_check` TCB:** **`17,844` lines** of zero-dependency, `#![forbid(unsafe_code)]`, float-free Rust.
+- **JSON claim checker, semantic router & CLI (`rust/src/checker/`, `format.rs`, `lib.rs`, `granum_check.rs`):** `7,335` lines (claims are parsed with `serde_json`; the hand-written JSON reader was removed)
+- **Total end-to-end `granum_check` TCB:** **`17,663` lines** of `#![forbid(unsafe_code)]`, float-free Rust—plus `serde_json` itself, which now owns JSON parsing (the kernel and library above remain zero-dependency).
 
 ---
 

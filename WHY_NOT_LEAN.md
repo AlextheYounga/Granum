@@ -98,8 +98,8 @@ We want to be completely transparent about where the current `v0.3.1` prototype 
 
 - **Core kernel primitives (`rust/src/kernel/`):** `4,903` lines of zero-dependency, `#![forbid(unsafe_code)]`, float-free Rust (including our stack-allocated 1024-bit finite `BigInt`).
 - **Exact math & certificate library (`rust/src/library/`):** `5,425` lines (`Rat`, multivariate polynomials & SOS checking, chromogeometry, symmetry & transport, finite abstraction, finite orders, causal-set growth, `Est` registry & comparisons).
-- **Unified JSON claim checker & CLI (`rust/src/checker/`, `format.rs`, `lib.rs`, `granum_check.rs`):** `7,516` lines.
-- **Full end-to-end `granum_check` TCB today:** **`17,844` lines.**
+- **Unified JSON claim checker & CLI (`rust/src/checker/`, `format.rs`, `lib.rs`, `granum_check.rs`):** `7,335` lines (JSON parsing is delegated to `serde_json`; the previously hand-written JSON reader was removed).
+- **Full end-to-end `granum_check` TCB today:** **`17,663` lines**, plus `serde_json` itself for parsing.
 
 Right now, `granum_check` is a closed-menu certificate checker whose end-to-end TCB is larger than Lean's C++ kernel because domains like causal sets, chromogeometry, and `Est` comparisons are implemented as Rust modules rather than user-defined Granum libraries. Moving toward the smaller, uniform target kernel requires implementing the static elaborator for Granum's `fold`-only total core language (`KERNEL_SPEC_v0.1.1.md` §2.5) and quantifier-free induction (§10 Q3), so those domains move *above* the trusted kernel as ordinary library code.
 

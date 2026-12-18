@@ -130,15 +130,15 @@ fn parse_rat_str(s: &str) -> KResult<Rat> {
 
 impl Dom for QW {
     fn lit(c: &QCtx, v: &J) -> KResult<QW> {
-        let r = match v {
-            J::Num(s) | J::Str(s) => {
-                if s.contains('.') || s.contains('e') || s.contains('E') {
-                    return Err(KernelError::new(ErrorCode::FloatLiteral, format!("float/decimal literal {v:?} is forbidden")));
-                }
-                parse_rat_str(s)?
-            }
+        let text = match v {
+            J::Number(n) => n.to_string(),
+            J::String(s) => s.clone(),
             _ => return Err(KernelError::new(ErrorCode::NotInGrain, format!("non-numeric rational literal {v:?}"))),
         };
+        if text.contains('.') || text.contains('e') || text.contains('E') {
+            return Err(KernelError::new(ErrorCode::FloatLiteral, format!("float/decimal literal {v:?} is forbidden")));
+        }
+        let r = parse_rat_str(&text)?;
         chk(*c, r)
     }
     fn to_int(&self) -> Option<i128> {
@@ -155,7 +155,7 @@ impl Dom for QW {
 impl Dom for Fp {
     fn lit(f: &Field, v: &J) -> KResult<Fp> {
         let n = match v {
-            J::Str(s) => s.trim().parse::<i128>().ok(),
+            J::String(s) => s.trim().parse::<i128>().ok(),
             _ => v.int(),
         }
         .ok_or_else(|| KernelError::new(ErrorCode::NotCanonical, "non-integer F_p literal"))?;
@@ -410,7 +410,7 @@ fn eval<F: Dom>(c: &F::Ctx, env: &BTreeMap<String, V<F>>, src: &str) -> R<V<F>> 
 
 fn lit_value<F: Dom>(c: &F::Ctx, v: &J) -> R<V<F>> {
     match v {
-        J::Arr(xs) => Ok(V::L(xs.iter().map(|x| lit_value(c, x)).collect::<R<_>>()?)),
+        J::Array(xs) => Ok(V::L(xs.iter().map(|x| lit_value(c, x)).collect::<R<_>>()?)),
         _ => Ok(V::S(F::lit(c, v)?)),
     }
 }
@@ -519,7 +519,7 @@ impl fmt::Display for ZW {
 impl Dom for ZW {
     fn lit(c: &ZCtx, v: &J) -> KResult<ZW> {
         let n = match v {
-            J::Str(s) => s.trim().parse::<i128>().ok(),
+            J::String(s) => s.trim().parse::<i128>().ok(),
             _ => v.int(),
         }
         .ok_or_else(|| KernelError::new(ErrorCode::NotCanonical, "non-integer Z/n literal"))?;
@@ -718,7 +718,7 @@ fn m_compute_typed(c: &J) -> R<()> {
         Ok(())
     };
     let mut env: BTreeMap<String, TV> = BTreeMap::new();
-    for (k, v) in c.get("inputs").map(J::obj).unwrap_or(&[]) {
+    for (k, v) in c.get("inputs").map(J::obj).unwrap_or_default() {
         let t = types.get("inputs").and_then(|t| t.get(k)).ok_or_else(|| Fail::Mismatch(format!("input {k} has no declared type")))?;
         if t.get("carrier").map_or("Z", J::str) != "Z" {
             return Err(Fail::Unsupported(format!("carrier {:?}", t.get("carrier").map(J::str))));
@@ -739,7 +739,7 @@ fn m_compute_typed(c: &J) -> R<()> {
             Ok(z)
         };
         env.insert(k.clone(), match v {
-            J::Arr(xs) => TV::P(xs.iter().map(mk).collect::<R<_>>()?),
+            J::Array(xs) => TV::P(xs.iter().map(mk).collect::<R<_>>()?),
             x => TV::S(mk(x)?),
         });
     }
@@ -760,7 +760,7 @@ fn m_compute_typed(c: &J) -> R<()> {
         nz_set.push(expr_s.to_string());
     }
     if let Some(cert) = c.get("certificate") {
-        if let Some(J::Arr(items)) = cert.get("factorization") {
+        if let Some(J::Array(items)) = cert.get("factorization") {
             for item in items {
                 let of_s = item.get("of").map(J::str).ok_or_else(|| {
                     Fail::Kernel(KernelError::new(ErrorCode::CertificateInvalid(crate::CertDetail::Witness), "factorization certificate missing 'of'"))
@@ -774,7 +774,10 @@ fn m_compute_typed(c: &J) -> R<()> {
                 let target = eval_scalar(of_s)?;
                 let c_rat = match item.get("c") {
                     None => Rat::ONE,
-                    Some(J::Num(s)) | Some(J::Str(s)) => parse_rat_str(s).map_err(|_| {
+                    Some(J::Number(s)) => parse_rat_str(&s.to_string()).map_err(|_| {
+                        Fail::Format(FormatError::new(format!("invalid factorization.c '{s}'")))
+                    })?,
+                    Some(J::String(s)) => parse_rat_str(s).map_err(|_| {
                         Fail::Format(FormatError::new(format!("invalid factorization.c '{s}'")))
                     })?,
                     Some(other) => {
@@ -830,7 +833,7 @@ fn m_compute_typed(c: &J) -> R<()> {
         }
         env.insert(name, v);
     }
-    for (k, want) in c.get("expect").map(J::obj).unwrap_or(&[]) {
+    for (k, want) in c.get("expect").map(J::obj).unwrap_or_default() {
         match env.get(k) {
             Some(TV::S(z)) if Some(z.value()) == want.int() => {}
             Some(TV::S(z)) => return mismatch(format!("{k} = {}, expected {want:?}", z.value())),
@@ -915,10 +918,12 @@ impl fmt::Display for SymQ {
 
 impl Dom for SymQ {
     fn lit(c: &Rc<SymCtx>, v: &J) -> KResult<SymQ> {
-        let r = match v {
-            J::Num(s) | J::Str(s) => parse_rat_str(s)?,
+        let text = match v {
+            J::Number(n) => n.to_string(),
+            J::String(s) => s.clone(),
             _ => return Err(KernelError::new(ErrorCode::NotInGrain, format!("non-numeric rational literal {v:?}"))),
         };
+        let r = parse_rat_str(&text)?;
         Ok(SymQ { f: mpoly::RatFn::poly(mpoly::Poly::constant(r))?, c: c.clone() })
     }
     fn to_int(&self) -> Option<i128> {
@@ -1003,11 +1008,12 @@ fn sym_env(c: &J) -> R<SymEnv> {
             return Err(Fail::Format(FormatError::new("certificate.factorization.of must be one of the claim's nonzero hypotheses")));
         }
         let k = fc.get("c").map_or(Some(Rat::ONE), |k| match k {
-            J::Num(s) | J::Str(s) => parse_rat_str(s).ok(),
+            J::Number(n) => parse_rat_str(&n.to_string()).ok(),
+            J::String(s) => parse_rat_str(s).ok(),
             _ => None,
         });
         let k = k.ok_or_else(|| Fail::Format(FormatError::new("factorization.c must be a number")))?;
-        let Some(J::Arr(f_arr)) = fc.get("factors") else {
+        let Some(J::Array(f_arr)) = fc.get("factors") else {
             return Err(Fail::Format(FormatError::new("factorization item missing 'factors' array")));
         };
         let factors = f_arr.iter().map(|f| ev0(f.str())).collect::<R<_>>()?;
@@ -1028,7 +1034,7 @@ fn sym_env(c: &J) -> R<SymEnv> {
 /// every index tuple with each index in `0..=max`, dropping terms already at or
 /// above the truncation degree (they cannot affect a truncated identity).
 fn build_series(ctx: &Rc<SymCtx>, env: &BTreeMap<String, V<SymQ>>, sj: &J, w: Option<&(Vec<(usize, u32)>, u64)>) -> R<SymQ> {
-    let Some(J::Arr(idx_arr)) = sj.get("indices") else {
+    let Some(J::Array(idx_arr)) = sj.get("indices") else {
         return Err(Fail::Format(FormatError::new("series missing 'indices' array")));
     };
     let idx: Vec<String> = idx_arr.iter().map(|x| x.str().to_string()).collect();
@@ -1112,14 +1118,14 @@ fn m_identity(c: &J) -> R<()> {
     }
     let _ = truncation(c)?;
     let se = sym_env(c)?;
-    let Some(J::Arr(claims)) = c.get("claims") else {
+    let Some(J::Array(claims)) = c.get("claims") else {
         return Err(Fail::Format(FormatError::new("identity: 'claims' must be a non-empty array of [lhs, rhs] pairs")));
     };
     if claims.is_empty() {
         return Err(Fail::Format(FormatError::new("identity: 'claims' must be non-empty")));
     }
     for cl in claims {
-        let J::Arr(pair) = cl else {
+        let J::Array(pair) = cl else {
             return Err(Fail::Format(FormatError::new("identity: each claim must be a [lhs, rhs] pair")));
         };
         if pair.len() != 2 {
@@ -1176,7 +1182,7 @@ fn sym_same(a: &V<SymQ>, b: &V<SymQ>, w: Option<&(Vec<(usize, u32)>, u64)>) -> R
 fn sos_terms(se: &SymEnv, j: Option<&J>) -> R<mpoly::Sos<Rat>> {
     let mut terms = Vec::new();
     let Some(arr_j) = j else { return Ok(mpoly::Sos { terms }) };
-    let J::Arr(items) = arr_j else {
+    let J::Array(items) = arr_j else {
         return Err(Fail::Format(FormatError::new("sos squares must be an array")));
     };
     for t in items {
@@ -1203,7 +1209,7 @@ fn m_sos(c: &J) -> R<()> {
     };
     let mut constraints = Vec::new();
     if let Some(cs) = cert.get("constraints") {
-        let J::Arr(items) = cs else {
+        let J::Array(items) = cs else {
             return Err(Fail::Format(FormatError::new("certificate.constraints must be an array")));
         };
         for g in items {
@@ -1216,10 +1222,10 @@ fn m_sos(c: &J) -> R<()> {
     let declared_nz: Vec<mpoly::RatFn<Rat>> = se.nonzero.iter().map(|x| x.f.clone()).collect();
     let declared_nonneg: Vec<mpoly::RatFn<Rat>> = match c.get("assumptions_nonneg") {
         None => Vec::new(),
-        Some(J::Arr(xs)) => xs.iter().map(|x| ev(x.str())).collect::<R<_>>()?,
+        Some(J::Array(xs)) => xs.iter().map(|x| ev(x.str())).collect::<R<_>>()?,
         Some(_) => return Err(Fail::Format(FormatError::new("assumptions_nonneg must be an array of expressions"))),
     };
-    let Some(J::Arr(claims)) = c.get("claims_nonneg") else {
+    let Some(J::Array(claims)) = c.get("claims_nonneg") else {
         return Err(Fail::Format(FormatError::new("sos: 'claims_nonneg' must be a non-empty array")));
     };
     if claims.is_empty() {
@@ -1245,7 +1251,7 @@ fn parse_domain_width(d: &J) -> R<Option<u32>> {
     match d.get("width") {
         None => Ok(None),
         Some(wj) => {
-            let J::Num(raw) = wj else {
+            let J::Number(raw) = wj else {
                 return Err(Fail::Format(FormatError::new("domain.width must be an integer")));
             };
             let Some(w_i) = wj.int() else {
@@ -1265,7 +1271,7 @@ fn parse_domain_width(d: &J) -> R<Option<u32>> {
 fn parse_qctx(d: Option<&J>) -> R<QCtx> {
     let grain = match d.and_then(|d| d.get("grain")) {
         None => "Q",
-        Some(J::Str(s)) => s.as_str(),
+        Some(J::String(s)) => s.as_str(),
         Some(_) => return Err(Fail::Format(FormatError::new("domain.grain must be a string"))),
     };
     let g = match grain {
@@ -1295,7 +1301,7 @@ fn parse_qctx(d: Option<&J>) -> R<QCtx> {
 fn with_domain<T>(d: Option<&J>, q: impl FnOnce(QCtx) -> R<T>, f: impl FnOnce(Field) -> R<T>) -> R<T> {
     let grain = match d.and_then(|d| d.get("grain")) {
         None => "Q",
-        Some(J::Str(s)) => s.as_str(),
+        Some(J::String(s)) => s.as_str(),
         Some(_) => return Err(Fail::Format(FormatError::new("domain.grain must be a string"))),
     };
     if grain == "F" {
@@ -1341,9 +1347,9 @@ fn est_literal<F: Dom>(ctx: &F::Ctx, v: &J) -> R<crate::Est<Rat>> {
     let n = u64::try_from(n).map_err(|_| KernelError::new(ErrorCode::NotInGrain, "Est n must be a Count"))?;
     let bound = match v.get("bound") {
         None => None,
-        Some(J::Arr(iv)) if iv.len() == 2 => Some(Bound::Interval { lo: rat(&iv[0])?, hi: rat(&iv[1])? }),
-        Some(b @ J::Obj(kv)) => {
-            if let Some((k, _)) = kv.iter().find(|(k, _)| k != "estimator" && k != "params") {
+        Some(J::Array(iv)) if iv.len() == 2 => Some(Bound::Interval { lo: rat(&iv[0])?, hi: rat(&iv[1])? }),
+        Some(b @ J::Object(kv)) => {
+            if let Some((k, _)) = kv.iter().find(|(k, _)| k.as_str() != "estimator" && k.as_str() != "params") {
                 return Err(Fail::Format(FormatError::new(format!("est bound key '{k}': a bound object is {{estimator, params}} only (a bound written in a claim is not a certificate, A4.3)"))));
             }
             let name = b.get("estimator").map_or("", J::str);
@@ -1483,7 +1489,7 @@ fn compute<F: Dom>(ctx: &F::Ctx, c: &J) -> R<()> {
     }
     if spec_v02_shapes() {
         run_lets_v02(ctx, c.get("let").unwrap_or(&J::Null), &mut env, &ests, &mut tris)?;
-        for (k, v) in c.get("expect").map(J::obj).unwrap_or(&[]) {
+        for (k, v) in c.get("expect").map(J::obj).unwrap_or_default() {
             if let Some(t) = tris.get(k) {
                 // Undetermined never satisfies a claim: EstimateAsExact[undetermined]
                 let got = t.holds()?;
@@ -1496,7 +1502,7 @@ fn compute<F: Dom>(ctx: &F::Ctx, c: &J) -> R<()> {
         run_lets(ctx, c.get("let").unwrap_or(&J::Null), &mut env)?;
     }
     if let Some(exp) = c.get("expect") {
-        for (k, v) in exp.obj().iter().filter(|(k, _)| !tris.contains_key(k)) {
+        for (k, v) in exp.obj().into_iter().filter(|(k, _)| !tris.contains_key(k.as_str())) {
             let want = lit_value(ctx, v)?;
             let got = env.get(k).ok_or_else(|| Fail::Mismatch(format!("{k} not computed")))?;
             if !same(got, &want) {
@@ -1654,7 +1660,7 @@ fn gproc<'a, F: Dom>(ctx: &'a F::Ctx, c: &J, cell: &'a std::cell::RefCell<Option
     let mut init = Vec::new();
     for v in &vars {
         let x = match c.get("init").and_then(|i| i.get(v)) {
-            Some(J::Str(s)) => scalar(&eval(ctx, &env, s)?)?,
+            Some(J::String(s)) => scalar(&eval(ctx, &env, s)?)?,
             Some(other) => F::lit(ctx, other)?,
             None => F::from_int(ctx, 0)?,
         };
@@ -1677,7 +1683,7 @@ fn proc_run<F: Dom>(ctx: &F::Ctx, c: &J, runj: &J) -> R<Vec<Vec<String>>> {
     let steps_i = runj.get("steps").and_then(J::int).ok_or_else(|| Fail::Format(FormatError::new("process.run: missing integer 'steps'")))?;
     let steps = usize::try_from(steps_i).map_err(|_| Fail::Format(FormatError::new(format!("process.run: invalid steps {steps_i}"))))?;
     let inputs: Vec<Vec<F>> = match runj.get("inputs") {
-        Some(J::Arr(xs)) => {
+        Some(J::Array(xs)) => {
             if xs.len() != steps {
                 return Err(Fail::Format(FormatError::new(format!(
                     "process.run: steps ({steps}) != inputs.len() ({})",
@@ -1717,7 +1723,7 @@ fn proc_run<F: Dom>(ctx: &F::Ctx, c: &J, runj: &J) -> R<Vec<Vec<String>>> {
             let senv = p.env(st, &[]);
             for (var, v) in want.obj() {
                 let w = match v {
-                    J::Str(s) => eval(ctx, &senv, s)?,
+                    J::String(s) => eval(ctx, &senv, s)?,
                     other => lit_value(ctx, other)?,
                 };
                 let Some(actual) = senv.get(var) else {
@@ -1737,7 +1743,7 @@ fn proc_conserved<G: Dom>(ctx: &G::Ctx, c: &J, states: &[Vec<String>]) -> R<()> 
     let (Some(cons), Some(base)) = (c.get("conserved"), c.get("base_value")) else { return Ok(()) };
     let vars = names(c.get("state"));
     let env_of = |s: &Vec<String>| -> R<BTreeMap<String, V<G>>> {
-        vars.iter().zip(s).map(|(v, x)| Ok((v.clone(), V::S(G::lit(ctx, &J::Str(x.clone()))?)))).collect()
+        vars.iter().zip(s).map(|(v, x)| Ok((v.clone(), V::S(G::lit(ctx, &J::String(x.clone()))?)))).collect()
     };
     let b = scalar(&eval(ctx, &env_of(&states[0])?, base.str())?)?;
     for (n, s) in states.iter().enumerate() {
@@ -1793,7 +1799,7 @@ fn proc_inductive(c: &J) -> R<()> {
 }
 
 fn box_points(ranges: &J) -> R<(Vec<String>, Vec<Vec<i128>>)> {
-    let J::Obj(kv) = ranges else {
+    let J::Object(kv) = ranges else {
         return Err(Fail::Format(FormatError::new("ranges must be a JSON object")));
     };
     let mut names = Vec::new();
@@ -1823,8 +1829,8 @@ fn proc_exhaustive<F: Dom>(ctx: &F::Ctx, c: &J, ex: &J) -> R<()> {
     let p = gproc::<F>(ctx, c, &cell)?;
     let inv = match c.get("invariant").ok_or_else(|| Fail::Format(FormatError::new("process: missing required 'invariant'")))? {
         // a list (v0.2 always uses one); this runner checks one predicate invariant
-        J::Arr(xs) if xs.len() == 1 => &xs[0],
-        J::Arr(_) => return Err(Fail::Unsupported("several invariants on a state-box exhaustive".into())),
+        J::Array(xs) if xs.len() == 1 => &xs[0],
+        J::Array(_) => return Err(Fail::Unsupported("several invariants on a state-box exhaustive".into())),
         one => one,
     };
     let body = inv.get("predicate").ok_or_else(|| Fail::Format(FormatError::new("invariant object needs predicate")))?;
@@ -1915,8 +1921,8 @@ fn proc_live<F: Dom>(ctx: &F::Ctx, c: &J, lv: &J) -> R<()> {
     // numeric processes).
     let mode = match lv.get("inputs") {
         None => None,
-        Some(J::Str(m)) if m == "all" => Some(true),
-        Some(J::Str(m)) if m == "exists" => Some(false),
+        Some(J::String(m)) if m == "all" => Some(true),
+        Some(J::String(m)) if m == "exists" => Some(false),
         Some(j) => return Err(Fail::Unsupported(format!("live.inputs = {j:?} for a numeric process"))),
     };
     let alphabet: Vec<Vec<F>> = match c.get("input_set") {
@@ -2105,7 +2111,7 @@ fn unsupported_fields(c: &J) -> Option<String> {
         }
     }
     // v0.2 est literals {est, n, bound} are supported; rel literals are not
-    if m == "compute" && c.get("inputs").is_some_and(|i| i.obj().iter().any(|(_, v)| matches!(v, J::Obj(_)) && !(spec_v02_shapes() && v.get("est").is_some()))) {
+    if m == "compute" && c.get("inputs").is_some_and(|i| i.obj().iter().any(|(_, v)| matches!(v, J::Object(_)) && !(spec_v02_shapes() && v.get("est").is_some()))) {
         return Some("structured inputs (rel / est literals)".into());
     }
     if m == "order" && c.get("expect").is_some() {
@@ -2124,7 +2130,7 @@ fn format_check(c: &J) -> Result<(), FormatError> {
         return Err(FormatError::new("claim-level uses_hypotheses (it belongs in certificate)"));
     }
     if let Some(ex) = c.get("certificate").and_then(|x| x.get("exhaustive")) {
-        if !matches!(ex, J::Obj(_)) {
+        if !matches!(ex, J::Object(_)) {
             return Err(FormatError::new(format!("exhaustive must be an object, got {ex:?}")));
         }
     }
@@ -2152,10 +2158,10 @@ fn check_v02(c: &J) -> R<bool> {
         "conv_pair" => m_conv_pair_v02(c).map(|()| true),
         "process" => match c.get("step").and_then(|st| st.get("map")) {
             Some(map) => {
-                let kv = c.obj().iter().map(|(k, v)| (k.clone(), if k == "step" { map.clone() } else { v.clone() })).collect();
-                check_lowered(&J::Obj(kv))
+                let kv = c.obj().into_iter().map(|(k, v)| (k.clone(), if k == "step" { map.clone() } else { v.clone() })).collect();
+                check_lowered(&J::Object(kv))
             }
-            None if c.get("step").is_some_and(|st| st.get("rule").is_some() || matches!(st, J::Str(_))) => {
+            None if c.get("step").is_some_and(|st| st.get("rule").is_some() || matches!(st, J::String(_))) => {
                 Err(Fail::Unsupported("named-rule process step (rule registry not defined in v0.2)".into()))
             }
             None => check_lowered(c),
@@ -2173,19 +2179,19 @@ fn slot(lit: Option<&J>, k: Option<&J>, strict: bool, name: &str) -> R<common::S
 }
 
 fn bits(j: &J) -> R<crate::Rel> {
-    let J::Arr(rows) = j else {
+    let J::Array(rows) = j else {
         return Err(Fail::Format(FormatError::new("relation matrix must be a JSON array")));
     };
     let mut m = Vec::with_capacity(rows.len());
     for row in rows {
-        let J::Arr(cells) = row else {
+        let J::Array(cells) = row else {
             return Err(Fail::Format(FormatError::new("relation matrix row must be a JSON array")));
         };
         let mut r = Vec::with_capacity(cells.len());
         for x in cells {
             match x {
-                J::Num(_) if x.int() == Some(0) => r.push(false),
-                J::Num(_) if x.int() == Some(1) => r.push(true),
+                J::Number(_) if x.int() == Some(0) => r.push(false),
+                J::Number(_) if x.int() == Some(1) => r.push(true),
                 _ => return Err(Fail::Format(FormatError::new("relation matrix entries must be 0 or 1"))),
             }
         }
@@ -2203,7 +2209,7 @@ fn m_order_v02(c: &J) -> R<()> {
     // strict_form.construct…); kinds of both slots before any certificate
     let sf = c.get("strict_form");
     let (sf_lit, sf_k) = match sf {
-        Some(J::Obj(_)) => (None, sf.and_then(|x| x.get("construct"))),
+        Some(J::Object(_)) => (None, sf.and_then(|x| x.get("construct"))),
         other => (other, None),
     };
     let pre = |lit, k, st, name: &str| {
@@ -2233,7 +2239,7 @@ fn m_order_v02(c: &J) -> R<()> {
         return Err(Fail::Unsupported("order.let (let-bound order.expect keys) not wired in this runner".into()));
     }
     let n = rel.n() as i128;
-    for (k, v) in c.get("expect").map(J::obj).unwrap_or(&[]) {
+    for (k, v) in c.get("expect").map(J::obj).unwrap_or_default() {
         match k.as_str() {
             "R" => {
                 let want = bits(v)?;
@@ -2297,7 +2303,7 @@ fn check_lowered(c: &J) -> R<bool> {
         }
         "process" => m_process(c),
         "all" => {
-            let Some(J::Arr(subs)) = c.get("checks") else {
+            let Some(J::Array(subs)) = c.get("checks") else {
                 return Err(Fail::Format(FormatError::new("all: 'checks' must be a non-empty array")));
             };
             if subs.is_empty() {
@@ -2339,7 +2345,7 @@ fn check_lowered(c: &J) -> R<bool> {
                         common::detail_matches(d.str(), &e).map_err(Fail::Mismatch)?;
                     }
                     if let Some(ce) = c.get("expect_counterexample") {
-                        let J::Obj(kv) = ce else {
+                        let J::Object(kv) = ce else {
                             return Err(Fail::Format(FormatError::new("expect_counterexample must be an object")));
                         };
                         let mut want = Vec::with_capacity(kv.len());
@@ -2364,7 +2370,7 @@ fn check_lowered(c: &J) -> R<bool> {
         "identity" => symbolic(m_identity(c)).map(|_| true),
         "sos" => symbolic(m_sos(c)).map(|_| true),
         "sos_multi" => {
-            let Some(J::Arr(blocks)) = c.get("blocks") else {
+            let Some(J::Array(blocks)) = c.get("blocks") else {
                 return Err(Fail::Format(FormatError::new("sos_multi: 'blocks' must be a non-empty array")));
             };
             if blocks.is_empty() {

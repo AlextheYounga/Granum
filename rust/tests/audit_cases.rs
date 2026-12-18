@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use granum_kernel::checker::common::{parse_json_strict, J};
+use granum_kernel::checker::common::{parse_json_strict, J, JExt};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()

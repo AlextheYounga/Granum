@@ -13,7 +13,7 @@ pub mod v03;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::{ErrorCode, EstDetail, FormatError, KernelError};
-use common::{parse_json_strict, with_spec, SpecMode, J};
+use common::{parse_json_strict, with_spec, JExt, SpecMode, J};
 
 pub const KERNEL_VERSION: &str = "granum v0.3.1";
 
@@ -368,14 +368,14 @@ const SKIP_ROUTING_KEYS: &[&str] = &["expect_detail", "expect_format_error", "no
 
 fn has_causal_structure(j: &J) -> bool {
     match j {
-        J::Obj(kv) => kv.iter().any(|(k, v)| {
+        J::Object(kv) => kv.iter().any(|(k, v)| {
             if SKIP_ROUTING_KEYS.contains(&k.as_str()) {
                 return false;
             }
             CAUSAL_KEYS.contains(&k.as_str()) || has_causal_structure(v)
         }),
-        J::Arr(a) => a.iter().any(has_causal_structure),
-        J::Str(s) => has_causal_call(s),
+        J::Array(a) => a.iter().any(has_causal_structure),
+        J::String(s) => has_causal_call(s),
         _ => false,
     }
 }
@@ -450,7 +450,7 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 ///   masked as `"format_error"`.
 pub fn judge_claim_text(text: &str, explicit_half: Option<SuiteHalf>) -> Out {
     let e = match parse_json_strict(text) {
-        Ok(J::Obj(kv)) => J::Obj(kv),
+        Ok(J::Object(kv)) => J::Object(kv),
         Ok(_) => return Out::new("format_error", "input is not a JSON object (expected one suite entry)"),
         Err(m) => return Out::new("format_error", format!("input is not valid JSON: {m}")),
     };

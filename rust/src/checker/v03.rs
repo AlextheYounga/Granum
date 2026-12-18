@@ -23,7 +23,7 @@ use crate::library::symmetry::{presets, GrainMatrix, SiteSpec, Space, SymCert, S
 use crate::{Bound, ErrorCode, FormatError, KernelError};
 
 use super::algebra::Fail;
-use super::common::J;
+use super::common::{J, JExt};
 
 type R<T> = Result<T, Fail>;
 
@@ -45,7 +45,7 @@ pub fn is_v03(c: &J) -> bool {
 }
 
 fn closed(o: &J, allowed: &[&str], what: &str) -> R<()> {
-    let J::Obj(kv) = o else {
+    let J::Object(kv) = o else {
         return fmt_err(format!("{what} must be a JSON object"));
     };
     for (k, _) in kv {
@@ -58,14 +58,14 @@ fn closed(o: &J, allowed: &[&str], what: &str) -> R<()> {
 
 fn arr<'a>(j: &'a J, what: &str) -> R<&'a [J]> {
     match j {
-        J::Arr(a) => Ok(a),
+        J::Array(a) => Ok(a),
         _ => fmt_err(format!("{what}: expected a JSON array")),
     }
 }
 
 fn str_req<'a>(j: &'a J, what: &str) -> R<&'a str> {
     match j {
-        J::Str(s) => Ok(s),
+        J::String(s) => Ok(s),
         _ => fmt_err(format!("{what}: expected a JSON string")),
     }
 }
@@ -75,7 +75,7 @@ fn parse_grain_fmt(s: &str, what: &str) -> R<Grain> {
 }
 
 fn req<'a>(o: &'a J, k: &str, what: &str) -> R<&'a J> {
-    let J::Obj(_) = o else {
+    let J::Object(_) = o else {
         return fmt_err(format!("{what} must be a JSON object"));
     };
     o.get(k).ok_or_else(|| Fail::Format(FormatError::new(format!("{what}: missing required '{k}'"))))
@@ -104,8 +104,8 @@ fn big(s: &str) -> R<BigInt> {
 
 fn rat(j: &J) -> R<Rat> {
     let s = match j {
-        J::Num(n) => n.clone(),
-        J::Str(s) => s.clone(),
+        J::Number(n) => n.to_string(),
+        J::String(s) => s.clone(),
         _ => return fmt_err("expected a rational (integer or 'p/q' string)"),
     };
     let (n, d) = match s.split_once('/') {
@@ -133,15 +133,15 @@ fn is_integer_rat(r: Rat) -> bool {
 /// Value and declared grain; grain `None` for a bare zero.
 fn grained(j: &J) -> R<(Rat, Option<Grain>)> {
     match j {
-        J::Num(n) if n == "0" => Ok((Rat::ZERO, None)),
-        J::Str(s) if s == "0" => Ok((Rat::ZERO, None)),
-        J::Str(s) => {
+        J::Number(n) if n.to_string() == "0" => Ok((Rat::ZERO, None)),
+        J::String(s) if s == "0" => Ok((Rat::ZERO, None)),
+        J::String(s) => {
             let Some((v, g)) = s.split_once('@') else {
                 return fmt_err(format!("nonzero grained entry '{s}' must carry '@grain'"));
             };
-            Ok((rat(&J::Str(v.to_string()))?, Some(parse_grain_fmt(g, "grained entry")?)))
+            Ok((rat(&J::String(v.to_string()))?, Some(parse_grain_fmt(g, "grained entry")?)))
         }
-        J::Obj(_) => {
+        J::Object(_) => {
             closed(j, &["val", "grain"], "grained entry")?;
             let v = rat(req(j, "val", "grained entry")?)?;
             let gs = str_req(req(j, "grain", "grained entry")?, "grained entry.grain")?;
@@ -268,10 +268,10 @@ fn site_spec_inner(s: &J, allow_sites_one: bool) -> R<SiteSpec> {
 }
 
 fn space(s: &J) -> R<Space> {
-    if !matches!(s, J::Obj(_)) {
+    if !matches!(s, J::Object(_)) {
         return fmt_err("space must be a JSON object");
     }
-    if let Some(sites) = s.get("sites").filter(|x| matches!(x, J::Arr(_))) {
+    if let Some(sites) = s.get("sites").filter(|x| matches!(x, J::Array(_))) {
         closed(s, &["sites"], "space")?;
         let sa = arr(sites, "space.sites")?;
         if sa.is_empty() {
@@ -312,10 +312,10 @@ fn m_symmetry(c: &J) -> R<bool> {
         };
         let wrf = match e.get("regrain_factor") {
             Some(rf) => {
-                let J::Num(n) = rf else {
+                let J::Number(n) = rf else {
                     return fmt_err("expect.regrain_factor must be a positive integer");
                 };
-                let b = big(n)?;
+                let b = big(&n.to_string())?;
                 if b <= BigInt::ZERO {
                     return fmt_err("expect.regrain_factor must be >= 1");
                 }
@@ -458,8 +458,8 @@ fn bit_matrix(j: &J, what: &str) -> R<Vec<Vec<bool>>> {
         let mut r = Vec::with_capacity(ra.len());
         for x in ra {
             match x {
-                J::Num(_) if x.int() == Some(0) => r.push(false),
-                J::Num(_) if x.int() == Some(1) => r.push(true),
+                J::Number(_) if x.int() == Some(0) => r.push(false),
+                J::Number(_) if x.int() == Some(1) => r.push(true),
                 _ => return fmt_err(format!("{what}: matrix entries must be 0 or 1")),
             }
         }
@@ -673,7 +673,7 @@ fn m_abstraction(c: &J) -> R<bool> {
 
 /// Check a v0.3 claim (or a `reject` wrapping one).
 pub fn check(c: &J) -> R<bool> {
-    if !matches!(c, J::Obj(_)) {
+    if !matches!(c, J::Object(_)) {
         return fmt_err("claim must be a JSON object");
     }
     super::common::no_floats(c, "v0.3").map_err(|m| Fail::Format(FormatError::new(m)))?;

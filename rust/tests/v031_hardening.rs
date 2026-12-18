@@ -5,7 +5,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use granum_kernel::checker::common::{parse_expr, parse_json_strict, with_spec, SpecMode};
+use granum_kernel::checker::common::{parse_expr, parse_json_strict, with_spec, JExt, SpecMode};
 use granum_kernel::checker::judge_claim_text;
 use granum_kernel::kernel::fp::{is_prime, Field};
 use granum_kernel::kernel::measure::Pt;
