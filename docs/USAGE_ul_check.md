@@ -1,0 +1,76 @@
+# ul_check — judge one claim with ul_kernel (v0.2)
+
+`ul_check` reads **one** suite entry (a JSON object of the same shape as one item of
+`entries` or `format_tests` in `schema_v0.2/wildberger_suite_v0.2.json` or
+`schema_v0.2/causal_suite_v02_preview.json`). It judges the entry with the same code the
+conformance harness uses and prints **exactly one line** of JSON to stdout. The judging
+code is not reimplemented: the binary compiles `tests/suite.rs` and `tests/causal.rs` in as
+modules and calls their `judge_entry` / `judge_format_test` / `check`.
+
+It always uses v0.2 semantics. `UL_SPEC` is forced to `0.2`, whatever the environment says.
+
+## Build and run
+
+```sh
+cd rust && cargo build --release
+./target/release/ul_check claim.json           # from a file
+./target/release/ul_check < claim.json         # from stdin (or FILE = -)
+./target/release/ul_check --suite causal claim.json
+```
+
+`--suite wildberger|causal` picks the runner. If you leave it out, the binary guesses from
+the entry. It checks `area` first, then `source[].ref`, then the check keys used only by the
+causal suite, and falls back to Wildberger. The guess is right for every entry in both live
+suites, but a GUI should pass `--suite` when it knows which suite the entry came from.
+
+## Output (one line)
+
+```json
+{"verdict":"pass|reject|undetermined|skip|format_error",
+ "tag":"<kernel error tag, e.g. KindMismatch, CertificateInvalid[trans], EstimateAsExact[undetermined]> | null",
+ "path":"<A1 constructor path of a KindMismatch, e.g. order.R> | null",
+ "reason":"<short plain-English explanation>",
+ "matches_expected":true|false|null,
+ "expected":"<the entry's expect_error[expect_detail] or 'FormatError: <text>'> | null",
+ "partial":true|false,
+ "id":"<entry id> | null",
+ "suite":"wildberger|causal|null",
+ "kernel":"ul_kernel v0.2"}
+```
+
+(The output is a single line. It is wrapped here only to make it readable.)
+
+| verdict | meaning | exit |
+|---|---|---|
+| `pass` | the kernel verified the claim exactly (for a `reject` entry: the inner claim was *accepted*) | 0 |
+| `reject` | the kernel raised an error (`tag`), or its exact result differs from the claim (`tag` null) | 0 |
+| `undetermined` | the kernel raised `EstimateAsExact[undetermined]` (ADDENDUM A4.5) | 0 |
+| `skip` | the kernel does not support the claim (Box[w], width > 128, pdiv_exact/coeff/spr/fct, …). `partial:true` means only the numeric parts were checked (KD-07) | 3 |
+| `format_error` | the input is not valid JSON, is not an object, or the entry is malformed (envelope, closed objects, v0.2 shape rules, missing fields) | 2 |
+
+For a `method: "reject"` entry, `verdict`/`tag` show what the kernel actually concluded about
+the **inner** claim, and `matches_expected` shows whether that conclusion is the one the entry
+expects (same test as the harness: code, `expect_detail`, `expect_at_step`,
+`expect_counterexample`). For a `format_tests` item, `matches_expected` shows whether the
+harness counts the refusal as correct. For an ordinary claim with no stated expectation,
+`matches_expected` is `null`.
+
+## Examples (real output)
+
+Pass (Wildberger RT-01):
+
+```sh
+$ python3 -c "import json;print(json.dumps(json.load(open('../schema_v0.2/wildberger_suite_v0.2.json'))['entries'][0]))" | target/release/ul_check
+{"verdict":"pass","tag":null,"path":null,"reason":"claim verified exactly by the kernel","matches_expected":null,"expected":null,"partial":false,"id":"RT-01","suite":"wildberger","kernel":"ul_kernel v0.2"}
+$ echo $?
+0
+```
+
+Reject (Wildberger RJ-49, a StrictOrder put into an Order slot):
+
+```sh
+$ python3 -c "import json;print(json.dumps([e for e in json.load(open('../schema_v0.2/wildberger_suite_v0.2.json'))['entries'] if e['id']=='RJ-49'][0]))" | target/release/ul_check
+{"verdict":"reject","tag":"KindMismatch","path":"order.R","reason":"kernel rejected the claim: KindMismatch: order.R: takes an Order, got a StrictOrder","matches_expected":true,"expected":"KindMismatch[order.R: takes an Order, got a StrictOrder]","partial":false,"id":"RJ-49","suite":"wildberger","kernel":"ul_kernel v0.2"}
+$ echo $?
+0
+```

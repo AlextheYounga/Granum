@@ -1,0 +1,44 @@
+[package]
+name = "ul_kernel"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Finite, exact kernel for the universal math language: bounded naturals, finite sets, multisets, certified partial orders, exact rationals, chromogeometry, bounded processes, and explicitly-inexact estimates."
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "ul_check"
+path = "src/bin/ul_check.rs"
+# The bin compiles the conformance runners in tests/ as modules; their #[test]
+# functions already run in the `suite` / `causal` test targets.
+test = false
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+float_arithmetic = "deny"
+float_cmp = "deny"
+lossy_float_literal = "deny"
+arithmetic_side_effects = "deny"
+indexing_slicing = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+cast_precision_loss = "deny"
+disallowed_types = "deny"
+# Spec names / deliberate API shape:
+# arithmetic methods return Result, so they intentionally do NOT implement std::ops.
+should_implement_trait = "allow"
+# `Order::order(R)` is the spec's constructor name.
+self_named_constructors = "allow"
