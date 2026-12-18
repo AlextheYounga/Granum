@@ -9,7 +9,18 @@
 #![allow(non_snake_case)]
 
 use crate::kernel::error::{err, ErrorCode, KResult};
-use crate::kernel::grain::Colour;
+/// Colour of a bilinear form preset (library layer: blue, red, green, hyperbolic).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Colour {
+    /// Blue (Euclidean) `x₁x₂ + y₁y₂`.
+    B,
+    /// Red (relativistic) `x₁x₂ − y₁y₂`.
+    R,
+    /// Green `x₁y₂ + y₁x₂`.
+    G,
+    /// Hyperbolic (projective) `x₁x₂ + y₁y₂ − z₁z₂`.
+    H,
+}
 use crate::kernel::scalar::NonZero;
 
 use super::field::ExactField;

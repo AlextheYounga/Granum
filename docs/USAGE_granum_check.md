@@ -1,4 +1,4 @@
-# granum_check — judge one claim with granum_kernel (v0.2)
+# granum_check — judge one claim with granum_kernel (v0.3)
 
 `granum_check` reads **one** suite entry (a JSON object of the same shape as one item of
 `entries` or `format_tests` in `tests/wildberger_suite.json` or
@@ -7,7 +7,7 @@ conformance harness uses and prints **exactly one line** of JSON to stdout. The 
 code is not reimplemented: both the CLI binary and the conformance test harnesses call the
 shared `granum_kernel::checker` module (`src/checker/`).
 
-It always uses v0.2 semantics. `GRANUM_SPEC` is forced to `0.2`, whatever the environment says.
+It always uses v0.2 semantics for the v0.1/v0.2 suite methods. Claims whose `check.method` is `symmetry`, `transport`, or `abstraction` (or a `reject` wrapper around one) are judged by the v0.3 checker; see `KERNEL_SPEC_v0.3.md` and `schemas/granum_v0.3.schema.json`. `GRANUM_SPEC` is forced to `0.2`, whatever the environment says.
 
 ## Build and run
 
@@ -36,7 +36,7 @@ suites, but a GUI should pass `--suite` when it knows which suite the entry came
  "partial":true|false,
  "id":"<entry id> | null",
  "suite":"wildberger|causal|null",
- "kernel":"granum v0.2"}
+ "kernel":"granum v0.3"}
 ```
 
 (The output is a single line. It is wrapped here only to make it readable.)
@@ -63,7 +63,7 @@ Pass (Wildberger RT-01):
 
 ```sh
 $ python3 -c "import json;print(json.dumps(json.load(open('../tests/wildberger_suite.json'))['entries'][0]))" | target/release/granum_check
-{"verdict":"pass","tag":null,"path":null,"reason":"claim verified exactly by the kernel","matches_expected":null,"expected":null,"partial":false,"id":"RT-01","suite":"wildberger","kernel":"granum v0.2"}
+{"verdict":"pass","tag":null,"path":null,"reason":"claim verified exactly by the kernel","matches_expected":null,"expected":null,"partial":false,"id":"RT-01","suite":"wildberger","kernel":"granum v0.3"}
 $ echo $?
 0
 ```
@@ -72,7 +72,7 @@ Reject (Wildberger `RJ-18`, Blue quadrance plus red quadrance is a KindMismatch)
 
 ```sh
 $ python3 -c "import json;print(json.dumps([e for e in json.load(open('../tests/wildberger_suite.json'))['entries'] if e['id']=='RJ-18'][0]))" | target/release/granum_check
-{"verdict":"reject","tag":"KindMismatch","path":null,"reason":"kernel rejected the claim: KindMismatch: add: kind QuadB vs QuadR","matches_expected":true,"expected":"KindMismatch","partial":false,"id":"RJ-18","suite":"wildberger","kernel":"granum v0.2"}
+{"verdict":"reject","tag":"KindMismatch","path":null,"reason":"kernel rejected the claim: KindMismatch: add: kind QuadB vs QuadR","matches_expected":true,"expected":"KindMismatch","partial":false,"id":"RJ-18","suite":"wildberger","kernel":"granum v0.3"}
 $ echo $?
 0
 ```

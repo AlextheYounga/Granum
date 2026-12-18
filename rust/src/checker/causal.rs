@@ -42,6 +42,7 @@ use crate::{
 // ----------------------------------------------------------------------------- values
 
 #[derive(Clone)]
+#[allow(clippy::large_enum_variant)] // evaluator values are short-lived; boxing would add allocations on the hot path
 enum CV {
     Q(Rat),
     B(bool),
@@ -340,7 +341,7 @@ impl Ctx {
             E::Int(n) => Ok(q(*n)),
             E::Name(n) => {
                 if let Some(t) = self.tags.get(n) {
-                    return Ok(CV::Tag(*t));
+                    return Ok(CV::Tag(t));
                 }
                 self.env.get(n).cloned().ok_or_else(|| Fail::M(format!("unbound {n}")))
             }

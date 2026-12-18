@@ -1,4 +1,4 @@
-# Base-Unit Mathematics: Kernel Specification v0
+# Explicit-Grain Mathematics: Kernel Specification v0
 
 ## Changelog: v0.1 → v0.1.1
 

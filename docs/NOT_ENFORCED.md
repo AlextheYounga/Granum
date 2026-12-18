@@ -131,3 +131,11 @@ These follow from the frozen v0.1.1 specification (§4.1) or v0.2 specification 
 - Contents of the causal-set `construct.rule` registry and named-rule (growth) process steps.
 - Several invariants on one state-box `exhaustive` (SKIP).
 - Exhaustive state-box `domain` required; one `claims_nonneg` per sos block.
+
+## v0.3: explicit symmetry, transport, and abstraction
+
+- **Site isolation.** RT. Site-anchored `Z`/`QtyRat` values check site before kind, grain, and width; cross-site combination is `UndeclaredSymmetry`. Only `TransportCert::transport_quad` can retag a quadrance's site and form (`Z::retag_site_and_form` is crate-private).
+- **Sealed certificates.** RT by construction. `SymCert`, `TransportCert`, `CongruenceCert`, and `CoarsenCert` have private fields and can only be built by their `verify` constructors, which run every check.
+- **No silent merging.** RT. `Plurality::combine_without_projection` always fails with `UndeclaredAbstraction`; a lossy ledger needs a non-empty `dropped` description. Whether a caller's `dropped` text honestly describes what was discarded is CONV.
+- **Deterministic `FormId`.** RT. SHA-256 over canonical form data; collision resistance rests on SHA-256 (standard cryptographic assumption, not proved by the kernel).
+- **Kind names in legacy suites.** The v0.1/v0.2 JSON suites still name chromogeometry kinds (`Q_b`, ...); the v0.3 kernel represents quadrance kinds by `FormId`. Mapping between the two in legacy `compute` claims is unchanged from v0.2.

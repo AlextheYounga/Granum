@@ -447,6 +447,7 @@ pub fn is_2d(p: &Order) -> KResult<bool> {
 
 /// Transition dynamics.
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)] // dynamics values are configuration records, not stored in bulk
 pub enum Dynamics {
     /// Transitive percolation with probability `p`.
     Percolation(Rat),
@@ -534,13 +535,15 @@ mod tests {
     #[test]
     fn is_2d_three_crown_returns_false_without_panicking() {
         let mut mat = vec![vec![false; 6]; 6];
-        for i in 0..6 {
-            mat[i][i] = true;
+        for (i, row) in mat.iter_mut().enumerate() {
+            if let Some(d) = row.get_mut(i) {
+                *d = true;
+            }
         }
         for &(a, b) in &[(0, 4), (0, 5), (1, 3), (1, 5), (2, 3), (2, 4)] {
             mat[a][b] = true;
         }
         let o = Order::order(crate::kernel::relation::Rel::from_matrix(&mat).unwrap()).unwrap();
-        assert_eq!(is_2d(&o).unwrap(), false);
+        assert!(!is_2d(&o).unwrap());
     }
 }

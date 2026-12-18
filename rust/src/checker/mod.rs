@@ -8,13 +8,14 @@
 pub mod algebra;
 pub mod causal;
 pub mod common;
+pub mod v03;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::{ErrorCode, EstDetail, FormatError, KernelError};
 use common::{parse_json_strict, with_spec, SpecMode, J};
 
-pub const KERNEL_VERSION: &str = "granum v0.2";
+pub const KERNEL_VERSION: &str = "granum v0.3";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuiteHalf {
@@ -201,7 +202,7 @@ fn cau_out(r: &causal::R<()>) -> Out {
         Err(Fail::K(e) | Fail::KS(e, _)) => kernel_out(e),
         Err(Fail::M(m)) => mismatch_out(m),
         Err(Fail::F(f)) => format_out(f),
-        Err(Fail::U(u)) => Out::new("skip", &format!("unsupported: {u}")),
+        Err(Fail::U(u)) => Out::new("skip", format!("unsupported: {u}")),
     }
 }
 
@@ -388,6 +389,15 @@ pub fn judge_claim_text(text: &str, explicit_half: Option<SuiteHalf>) -> Out {
         Ok(_) => return Out::new("format_error", "input is not a JSON object (expected one suite entry)"),
         Err(m) => return Out::new("format_error", format!("input is not valid JSON: {m}")),
     };
+    let payload = e.get("check").unwrap_or(&e);
+    if v03::is_v03(payload) {
+        let id = e.get("id").map(|i| i.str().to_string()).filter(|s| !s.is_empty());
+        let judged = catch_unwind(AssertUnwindSafe(|| alg_out(&v03::check(payload))));
+        let mut o = judged.unwrap_or_else(|p| Out::new("internal_error", format!("internal checker panic: {}", panic_text(p.as_ref()))));
+        o.id = id;
+        o.suite = Some(SuiteHalf::Wildberger);
+        return o;
+    }
     let half = explicit_half.unwrap_or_else(|| detect_half(&e));
     let id = e.get("id").map(|i| i.str().to_string()).filter(|s| !s.is_empty());
     let judged = catch_unwind(AssertUnwindSafe(|| {

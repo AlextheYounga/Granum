@@ -12,5 +12,6 @@ pub mod measure;
 pub mod multiset;
 pub mod order;
 pub mod process;
+pub mod projection;
 pub mod relation;
 pub mod scalar;

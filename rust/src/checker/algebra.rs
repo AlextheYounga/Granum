@@ -579,17 +579,25 @@ fn parse_grain(s: &str) -> R<crate::Grain> {
     Ok(g)
 }
 
-fn parse_kind(s: &str) -> R<crate::Kind> {
-    use crate::Kind;
+fn parse_kind(s: &str, declared_grain: &crate::Grain) -> R<crate::Kind> {
+    use crate::{presets, Grain, Kind};
+    let base_u = declared_grain.sqrt_exact().unwrap_or_else(Grain::one);
     Ok(match s {
         "none" => Kind::None,
-        "axis" => Kind::Axis,
+        "axis" => Kind::Axis(0),
         "path" => Kind::Path,
-        "quad_b" => Kind::QuadB,
-        "quad_r" => Kind::QuadR,
-        "quad_g" => Kind::QuadG,
-        "quad_m" => Kind::QuadM,
-        o => return Err(Fail::Unsupported(format!("kind {o}"))),
+        "quad_b" => Kind::Quad(presets::blue(base_u)?.id()),
+        "quad_r" => Kind::Quad(presets::red(base_u)?.id()),
+        "quad_g" => Kind::Quad(presets::green(base_u)?.id()),
+        "quad_m" => Kind::Quad(presets::hexagonal(base_u)?.id()),
+        o => {
+            if let Some(rest) = o.strip_prefix("axis:") {
+                let idx: usize = rest.parse().map_err(|_| Fail::Unsupported(format!("kind {o}")))?;
+                Kind::Axis(idx)
+            } else {
+                return Err(Fail::Unsupported(format!("kind {o}")));
+            }
+        }
     })
 }
 
@@ -631,23 +639,30 @@ fn typed_ev(env: &BTreeMap<String, TV>, e: &E) -> R<TV> {
         E::Call(f, args) => {
             let a: Vec<TV> = args.iter().map(|x| typed_ev(env, x)).collect::<R<_>>()?;
             let a2 = |a: &[TV]| -> R<(Vec<Z>, Vec<Z>)> { Ok((pt(a[0].clone())?, pt(a[1].clone())?)) };
-            use crate::kernel::measure as ms;
+            use crate::kernel::measure::{self as ms, Pt};
+            use crate::{presets, Grain, SiteId};
             TV::S(match f.as_str() {
                 "Q_b" => {
                     let (p, q) = a2(&a)?;
-                    ms::Q_b(&p, &q)?
+                    let u = p.first().map(|z| z.grain().clone()).unwrap_or_else(Grain::one);
+                    let form = presets::blue(u)?;
+                    form.quad(&Pt::new(SiteId::HOMOGENEOUS, p)?, &Pt::new(SiteId::HOMOGENEOUS, q)?)?
                 }
                 "Q_r" => {
                     let (p, q) = a2(&a)?;
-                    ms::Q_r(&p, &q)?
+                    let u = p.first().map(|z| z.grain().clone()).unwrap_or_else(Grain::one);
+                    let form = presets::red(u)?;
+                    form.quad(&Pt::new(SiteId::HOMOGENEOUS, p)?, &Pt::new(SiteId::HOMOGENEOUS, q)?)?
                 }
                 "Q_g" => {
                     let (p, q) = a2(&a)?;
-                    ms::Q_g(&p, &q)?
+                    let u = p.first().map(|z| z.grain().clone()).unwrap_or_else(Grain::one);
+                    let form = presets::green(u)?;
+                    form.quad(&Pt::new(SiteId::HOMOGENEOUS, p)?, &Pt::new(SiteId::HOMOGENEOUS, q)?)?
                 }
                 "path" => {
                     let (p, q) = a2(&a)?;
-                    ms::path(&p, &q)?
+                    ms::path(&Pt::new(SiteId::HOMOGENEOUS, p)?, &Pt::new(SiteId::HOMOGENEOUS, q)?)?
                 }
                 "regrain" => {
                     let m = sc(a[0].clone())?.value();
@@ -677,7 +692,7 @@ fn m_compute_typed(c: &J) -> R<()> {
         let w = u32::try_from(w_i).map_err(|_| Fail::Kernel(KernelError::new(ErrorCode::Overflow, format!("width {w_i} out of u32 range"))))?;
         let g = parse_grain(t.get("grain").map_or("1", J::str))?;
         let kind_opt = match t.get("kind").map(J::str) {
-            Some(ks) => Some(parse_kind(ks)?),
+            Some(ks) => Some(parse_kind(ks, &g)?),
             None => None,
         };
         let mk = |x: &J| -> R<Z> {
@@ -743,7 +758,7 @@ fn m_compute_typed(c: &J) -> R<()> {
         let v = typed_ev(&env, &parse_expr_alg(src)?)?;
         if let (Some(d), TV::S(z)) = (types.get("declare").and_then(|d| d.get(&name)), &v) {
             if let Some(k) = d.get("kind") {
-                if parse_kind(k.str())? != z.kind() {
+                if parse_kind(k.str(), z.grain())? != z.kind() {
                     return Err(KernelError::new(ErrorCode::KindMismatch, format!("{name}: declared kind {}, derived {:?}", k.str(), z.kind())).into());
                 }
             }

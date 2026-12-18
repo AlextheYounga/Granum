@@ -1,6 +1,6 @@
-//! # granum_kernel — finite, exact kernel for Granum (base-unit mathematics) (v0)
+//! # granum_kernel — finite, exact kernel for Granum (explicit-grain mathematics) (v0.3)
 //!
-//! Reference implementation of the runtime checks of `KERNEL_SPEC_v0.1.1.md`.
+//! Reference implementation of the runtime checks of `KERNEL_SPEC_v0.3.md`.
 //!
 //! * No floating point anywhere (lints + a source-scan test), no reals, no
 //!   infinite objects.
@@ -31,7 +31,17 @@ pub use kernel::error::{CertDetail, ErrorCode, EstDetail, KResult, KernelError};
 pub use kernel::estimate::{Bound, Est, EstCmp, RegCert, Tri};
 pub use kernel::finset::{Elem, Fin, Set};
 pub use kernel::fp::{Field, Fp};
-pub use kernel::grain::{Colour, Grain, Kind};
+pub use kernel::grain::{FormId, Grain, Kind, SiteId};
+pub use kernel::measure::{Form, Pt};
+pub use kernel::projection::{LossyLedger, Plurality, Projection, RecoverableLedger};
+pub use library::abstraction::{
+    alexandrov_profile, decimate, order_volume_count, verify_vertex_transitive, CoarsenCert,
+    CoarsenMode, CongruenceCert, FiniteMachine, NondetQuotient,
+};
+pub use library::chromo::Colour;
+pub use library::symmetry::{
+    presets, GrainMatrix, QtyRat, SiteSpec, Space, SymCert, SymKind, TransportCert, TransportEdge,
+};
 pub use kernel::multiset::MSet;
 pub use kernel::order::{conv_pair, AnyOrder, Order, Order2D, Perm, StrictOrder};
 pub use kernel::process::{run, Emit, Process, Trace};
@@ -57,9 +67,12 @@ mod source_scan {
         ("kernel/multiset.rs", include_str!("kernel/multiset.rs")),
         ("kernel/order.rs", include_str!("kernel/order.rs")),
         ("kernel/process.rs", include_str!("kernel/process.rs")),
+        ("kernel/projection.rs", include_str!("kernel/projection.rs")),
         ("kernel/relation.rs", include_str!("kernel/relation.rs")),
         ("kernel/scalar.rs", include_str!("kernel/scalar.rs")),
         ("library/mod.rs", include_str!("library/mod.rs")),
+        ("library/abstraction.rs", include_str!("library/abstraction.rs")),
+        ("library/symmetry.rs", include_str!("library/symmetry.rs")),
         ("library/chromo.rs", include_str!("library/chromo.rs")),
         ("library/estcmp.rs", include_str!("library/estcmp.rs")),
         ("library/estreg.rs", include_str!("library/estreg.rs")),
@@ -76,6 +89,7 @@ mod source_scan {
         ("checker/common.rs", include_str!("checker/common.rs")),
         ("checker/algebra.rs", include_str!("checker/algebra.rs")),
         ("checker/causal.rs", include_str!("checker/causal.rs")),
+        ("checker/v03.rs", include_str!("checker/v03.rs")),
     ];
 
     #[test]

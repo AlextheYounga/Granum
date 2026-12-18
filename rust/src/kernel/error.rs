@@ -63,6 +63,10 @@ pub enum ErrorCode {
     PreconditionFails,
     /// An `Est` has no producer-declared bound (spec §6.2).
     UndeclaredBound,
+    /// Cross-site operation, rotation, or congruence invoked without a sealed `SymCert` / `TransportCert`.
+    UndeclaredSymmetry,
+    /// Merging distinct labeled elements or taking a quotient without a `Projection` / `CongruenceCert`.
+    UndeclaredAbstraction,
 }
 
 /// Detail of an `EstimateAsExact` (v0.2, ADDENDUM A4.5: `undetermined` joins the
@@ -121,11 +125,21 @@ pub enum CertDetail {
     /// `grid`: a bounded universal (grid) check fails: a counterexample, or the
     /// (checked, skipped) counts differ (also F[p] "no factor" primality).
     Grid,
+    /// `sym-form`: generator fails `det(R) != 0`, `|det(R)| = 1` (lattice), grain check, or `R^T M R = M`.
+    SymForm,
+    /// `sym-stencil`: generator or transport map does not preserve the declared finite stencil `S`.
+    SymStencil,
+    /// `sym-transport`: edge map `T` fails grain compatibility, invertibility, or `T^T M(q) T = M(p)`.
+    SymTransport,
+    /// `congruence`: `π(a) = π(b)` but `π(f(a, i)) != π(f(b, i))` (carries counterexample pair).
+    Congruence,
+    /// `coarsen-order`: induced quotient relation has a cycle (weak) or non-uniform fibers (strong).
+    CoarsenOrder,
 }
 
 impl CertDetail {
-    /// All 16 tags.
-    pub const ALL: [CertDetail; 16] = [
+    /// All 21 tags.
+    pub const ALL: [CertDetail; 21] = [
         CertDetail::Refl,
         CertDetail::Irrefl,
         CertDetail::Antisym,
@@ -142,6 +156,11 @@ impl CertDetail {
         CertDetail::Sos,
         CertDetail::Ident,
         CertDetail::Grid,
+        CertDetail::SymForm,
+        CertDetail::SymStencil,
+        CertDetail::SymTransport,
+        CertDetail::Congruence,
+        CertDetail::CoarsenOrder,
     ];
 
     /// The suites' short tag (`expect_detail`).
@@ -163,6 +182,11 @@ impl CertDetail {
             CertDetail::Sos => "sos",
             CertDetail::Ident => "ident",
             CertDetail::Grid => "grid",
+            CertDetail::SymForm => "sym-form",
+            CertDetail::SymStencil => "sym-stencil",
+            CertDetail::SymTransport => "sym-transport",
+            CertDetail::Congruence => "congruence",
+            CertDetail::CoarsenOrder => "coarsen-order",
         }
     }
 
@@ -231,7 +255,7 @@ impl std::error::Error for KernelError {}
 
 impl ErrorCode {
     /// Number of codes (spec §4.2).
-    pub const COUNT: usize = 23;
+    pub const COUNT: usize = 25;
 
     /// The spec name of the code (without the detail tag).
     pub fn name(&self) -> &'static str {
@@ -260,6 +284,8 @@ impl ErrorCode {
             UncertifiedOrder => "UncertifiedOrder",
             PreconditionFails => "PreconditionFails",
             UndeclaredBound => "UndeclaredBound",
+            UndeclaredSymmetry => "UndeclaredSymmetry",
+            UndeclaredAbstraction => "UndeclaredAbstraction",
         }
     }
 
@@ -305,14 +331,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sixteen_unique_tags_round_trip() {
+    fn twenty_one_unique_tags_round_trip() {
         let mut tags: Vec<&str> = CertDetail::ALL.iter().map(|d| d.tag()).collect();
         for d in CertDetail::ALL {
             assert_eq!(CertDetail::from_tag(d.tag()), Some(d));
         }
         tags.sort_unstable();
         tags.dedup();
-        assert_eq!(tags.len(), 16);
+        assert_eq!(tags.len(), 21);
         assert_eq!(ErrorCode::CertificateInvalid(CertDetail::Grid).to_string(), "CertificateInvalid[grid]");
         let und = ErrorCode::EstimateAsExact(Some(EstDetail::Undetermined));
         assert_eq!(und.to_string(), "EstimateAsExact[undetermined]");

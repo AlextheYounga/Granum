@@ -17,7 +17,7 @@ use core::cmp::Ordering;
 use core::fmt;
 
 use super::error::{err, overflow, ErrorCode, KResult};
-use super::grain::{Grain, Kind};
+use super::grain::{Grain, Kind, SiteId};
 
 /// Largest width the v0 backing supports.
 pub const MAX_WIDTH: u32 = 128;
@@ -129,6 +129,7 @@ pub struct Z {
     w: u32,
     grain: Grain,
     kind: Kind,
+    site: Option<SiteId>,
 }
 
 impl IsZero for Z {
@@ -144,7 +145,7 @@ impl Z {
         if v.unsigned_abs() > lim.unsigned_abs() {
             return err(ErrorCode::Overflow, format!("{v} does not fit Z[{w}] (|v| ≤ {lim})"));
         }
-        Ok(Z { v, w, grain, kind: Kind::None })
+        Ok(Z { v, w, grain, kind: Kind::None, site: None })
     }
 
     /// A dimensionless literal at its minimal width.
@@ -174,17 +175,42 @@ impl Z {
     pub fn kind(&self) -> Kind {
         self.kind
     }
+    /// The spatial site anchor, if any.
+    pub fn site(&self) -> Option<SiteId> {
+        self.site
+    }
 
-    /// Tag with a measure kind. Crate-internal: only kernel measure operations
-    /// (`axis`, `path`, `Q_b`, ...) introduce kinds.
+    /// Tag with a measure kind.
     pub fn with_kind(mut self, kind: Kind) -> Z {
         self.kind = kind;
         self
     }
 
-    /// Spec §4.2: kind equality is checked first (`KindMismatch`), then grain
-    /// equality (`GrainMismatch`); grains are compared only within one kind.
+    /// Tag with a spatial site anchor.
+    pub fn with_site(mut self, site: Option<SiteId>) -> Z {
+        self.site = site;
+        self
+    }
+
+    /// Retag site, kind, and grain (callable only by `library::symmetry::TransportCert`).
+    pub(crate) fn retag_site_and_form(mut self, site: Option<SiteId>, kind: Kind, grain: Grain) -> Z {
+        self.site = site;
+        self.kind = kind;
+        self.grain = grain;
+        self
+    }
+
+    /// Global v0.3 precedence: site (`UndeclaredSymmetry`) -> kind (`KindMismatch`)
+    /// -> grain (`GrainMismatch`).
     fn same_type_family(&self, o: &Z, op: &str) -> KResult<()> {
+        if let (Some(s1), Some(s2)) = (self.site, o.site) {
+            if s1 != s2 {
+                return err(
+                    ErrorCode::UndeclaredSymmetry,
+                    format!("{op}: cross-site operation {s1} vs {s2} requires TransportCert"),
+                );
+            }
+        }
         if self.kind != o.kind {
             return err(ErrorCode::KindMismatch, format!("{op}: kind {:?} vs {:?}", self.kind, o.kind));
         }
@@ -199,7 +225,7 @@ impl Z {
         self.same_type_family(o, "add")?;
         let w = result_width(self.w.max(o.w).checked_add(1), "add")?;
         let v = self.v.checked_add(o.v).ok_or_else(|| overflow("add"))?;
-        Ok(Z { v, w, grain: self.grain.clone(), kind: self.kind })
+        Ok(Z { v, w, grain: self.grain.clone(), kind: self.kind, site: self.site.or(o.site) })
     }
 
     /// `a − b : Z[max(w1,w2)+1]@g`.
@@ -207,20 +233,29 @@ impl Z {
         self.same_type_family(o, "sub")?;
         let w = result_width(self.w.max(o.w).checked_add(1), "sub")?;
         let v = self.v.checked_sub(o.v).ok_or_else(|| overflow("sub"))?;
-        Ok(Z { v, w, grain: self.grain.clone(), kind: self.kind })
+        Ok(Z { v, w, grain: self.grain.clone(), kind: self.kind, site: self.site.or(o.site) })
     }
 
     /// `−a : Z[w]@g` (total, since ranges are symmetric).
     pub fn neg(&self) -> Z {
         // |v| ≤ 2^(w−1)−1 ≤ i128::MAX, so negation cannot overflow.
-        Z { v: self.v.checked_neg().unwrap_or(0), w: self.w, grain: self.grain.clone(), kind: self.kind }
+        Z { v: self.v.checked_neg().unwrap_or(0), w: self.w, grain: self.grain.clone(), kind: self.kind, site: self.site }
     }
 
-    /// `a × b : Z[w1+w2]@(g1·g2)`; the kind is dropped.
+    /// `a × b : Z[w1+w2]@(g1·g2)`; kind is dropped, while site locality is preserved
+    /// (and cross-site products fail closed with `UndeclaredSymmetry`).
     pub fn mul(&self, o: &Z) -> KResult<Z> {
+        if let (Some(s1), Some(s2)) = (self.site, o.site) {
+            if s1 != s2 {
+                return err(
+                    ErrorCode::UndeclaredSymmetry,
+                    format!("mul: cross-site operation {s1} vs {s2} requires TransportCert"),
+                );
+            }
+        }
         let w = result_width(self.w.checked_add(o.w), "mul")?;
         let v = self.v.checked_mul(o.v).ok_or_else(|| overflow("mul"))?;
-        Ok(Z { v, w, grain: self.grain.mul(&o.grain)?, kind: Kind::None })
+        Ok(Z { v, w, grain: self.grain.mul(&o.grain)?, kind: Kind::None, site: self.site.or(o.site) })
     }
 
     /// `t × a : Z[w]@g`.
@@ -260,7 +295,7 @@ impl Z {
         }
         let w = result_width(self.w.checked_add(clog2(u128::from(m).saturating_add(1))), "regrain")?;
         let v = self.v.checked_mul(i128::from(m)).ok_or_else(|| overflow("regrain"))?;
-        Ok(Z { v, w, grain: self.grain.per(m)?, kind: self.kind })
+        Ok(Z { v, w, grain: self.grain.per(m)?, kind: self.kind, site: self.site })
     }
 
     /// `divmod[m](a) : Z[w]@(g·m) × Z[clog2(m)+1]@g` — explicit coarsening,
@@ -274,8 +309,8 @@ impl Z {
         let r = self.v.checked_rem_euclid(mi).ok_or_else(|| overflow("divmod"))?;
         let rw = result_width(clog2(u128::from(m)).checked_add(1), "divmod")?;
         Ok((
-            Z { v: q, w: self.w, grain: self.grain.times(m)?, kind: self.kind },
-            Z { v: r, w: rw.max(2), grain: self.grain.clone(), kind: self.kind },
+            Z { v: q, w: self.w, grain: self.grain.times(m)?, kind: self.kind, site: self.site },
+            Z { v: r, w: rw.max(2), grain: self.grain.clone(), kind: self.kind, site: self.site },
         ))
     }
 
@@ -475,13 +510,22 @@ mod tests {
         let (q, r) = Z::new(-7, 8, px().per(2).unwrap()).unwrap().divmod(2).unwrap();
         assert_eq!((q.value(), r.value()), (-4, 1));
         assert_eq!(q.grain(), &px());
-        let k = a.clone().with_kind(Kind::QuadB);
+        let fid = crate::kernel::grain::FormId::from_bytes([1u8; 32]);
+        let k = a.clone().with_kind(Kind::Quad(fid)).with_site(Some(SiteId(0)));
         assert_eq!(k.add(&a).unwrap_err().code, ErrorCode::KindMismatch);
         // Kind before grain: different kind AND different grain reports KindMismatch.
-        let kb = b.clone().with_kind(Kind::QuadB);
+        let kb = b.clone().with_kind(Kind::Quad(fid)).with_site(Some(SiteId(0)));
         assert_eq!(kb.add(&a).unwrap_err().code, ErrorCode::KindMismatch);
         assert_eq!(a.sub(&kb).unwrap_err().code, ErrorCode::KindMismatch);
-        assert_eq!(k.mul(&a).unwrap().kind(), Kind::None);
+        // Site before kind/grain, and preserved through mul (closing Q(p)^2 + Q(q)^2 leak).
+        let k_q = a.clone().with_kind(Kind::Quad(fid)).with_site(Some(SiteId(1)));
+        assert_eq!(k.add(&k_q).unwrap_err().code, ErrorCode::UndeclaredSymmetry);
+        assert_eq!(k.mul(&k_q).unwrap_err().code, ErrorCode::UndeclaredSymmetry);
+        let sq_p = k.mul(&k).unwrap();
+        let sq_q = k_q.mul(&k_q).unwrap();
+        assert_eq!(sq_p.kind(), Kind::None);
+        assert_eq!(sq_p.site(), Some(SiteId(0)));
+        assert_eq!(sq_p.add(&sq_q).unwrap_err().code, ErrorCode::UndeclaredSymmetry);
         assert!(Z::lit(0).unwrap().nz().is_none());
         assert_eq!(Z::lit(-3).unwrap().nz().unwrap().get().value(), -3);
         assert_eq!(a.pow(3).unwrap().width(), 24);

@@ -242,11 +242,13 @@ fn construct_detail_path_compare() {
 #[test]
 fn round4_regressions_liveness_schema_float_format_and_rat_frac() {
     use granum_kernel::checker::judge_claim_text;
-    use granum_kernel::kernel::measure::axis;
-    use granum_kernel::{ErrorCode, Grain, Rat, Z};
+    use granum_kernel::kernel::measure::{axis, Pt};
+    use granum_kernel::{ErrorCode, Grain, Rat, SiteId, Z};
 
     // 1. Rat::frac checks kind before grain (§4.2).
-    let z = axis(0, &[Z::new(0, 16, Grain::unit("px")).unwrap()], &[Z::new(5, 16, Grain::unit("px")).unwrap()]).unwrap();
+    let a = Pt::new(SiteId::HOMOGENEOUS, vec![Z::new(0, 16, Grain::unit("px")).unwrap()]).unwrap();
+    let b = Pt::new(SiteId::HOMOGENEOUS, vec![Z::new(5, 16, Grain::unit("px")).unwrap()]).unwrap();
+    let z = axis(0, &a, &b).unwrap();
     let e = Rat::frac(&z).unwrap_err();
     assert_eq!(e.code, ErrorCode::KindMismatch);
 

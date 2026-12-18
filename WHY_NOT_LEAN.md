@@ -94,7 +94,7 @@ Reading Lean's kernel highlights a clear structural lesson: most of its ~8,400 l
 
 Drop that apparatus and build directly around finite types, declared grains and widths, measure kinds, quantifier-free finitary algebra, native exact integers/rationals/bit-matrices, and explicit finite certificates, and the **target architecture** is a compact, uniform trusted kernel (under ~3,000 lines) that is faithful to the mathematics by construction.
 
-We want to be completely transparent about where the current `v0.2` prototype stands relative to that target:
+We want to be completely transparent about where the current `v0.3` prototype stands relative to that target:
 
 - **Core kernel primitives (`rust/src/kernel/`):** `3,798` lines of zero-dependency, `#![forbid(unsafe_code)]`, float-free Rust (including our stack-allocated 1024-bit finite `BigInt`).
 - **Exact math & certificate library (`rust/src/library/`):** `3,480` lines (`Rat`, multivariate polynomials & SOS checking, chromogeometry, finite orders, causal-set growth, `Est` registry & comparisons).

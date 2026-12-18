@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Adversarial audit suite (AU-01 .. AU-21).
 //! Every case is checked directly against `granum_kernel::checker::judge_claim_text`
 //! and asserted against the acceptable verdicts in `tests/audit_cases/manifest.json`.

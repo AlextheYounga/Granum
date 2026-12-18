@@ -12,3 +12,6 @@ pub mod poly;
 pub mod primes;
 pub mod rat;
 pub mod zmod;
+
+pub mod abstraction;
+pub mod symmetry;

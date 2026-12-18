@@ -1,186 +1,431 @@
-//! Kinded measures on integer points (spec §3.2). Different lengths are
-//! different types: `axis`, `path`, `Q_b`, `Q_r`, `Q_g` carry distinct
-//! [`Kind`]s, so e.g. `Q_b + path` is `KindMismatch` (kind is checked before grain, even though
-//! quadrances have grain `u²`). No root extraction exists, so nothing turns a
-//! quadrance into a length.
+//! Generic site-anchored points, kinded measures, and symmetric grain-typed
+//! bilinear forms (v0.3).
 //!
-//! Widths come straight from the scalar rules: for `Pt[2, Z[w]@u]`,
-//! `dx : Z[w+1]`, `dx² : Z[2w+2]`, `dx² ± dy² : Z[2w+3]` — matching the spec's
-//! `Len<quad_*>[2w+3]@u²`.
+//! No geometry presets (`Q_b`, `Q_r`, `Q_g`) live in the kernel. Every spatial
+//! point carries a [`SiteId`] and per-axis [`Grain`]s; every symmetric bilinear
+//! form [`Form`] checks that nonzero entries satisfy `grain(M[i][j]) == g_Q / (u_i · u_j)`
+//! (zero entries adopt the required slot grain automatically).
 
-use super::error::{err, ErrorCode, KResult};
-use super::finset::{size_err, wide};
-use super::grain::{Grain, Kind};
-use super::scalar::{clog2, Z};
+use super::error::{err, overflow, ErrorCode, KResult};
+use super::finset::{index_err, size_err, wide};
+use super::grain::{sha256, FormId, Grain, Kind, SiteId};
+use super::scalar::{clog2, Tern, MAX_WIDTH, Z};
 
-/// A point `Pt[n, Z[w]@u]` is a slice of coordinates.
-pub type Pt = [Z];
-
-fn coord(p: &Pt, i: usize) -> KResult<&Z> {
-    match p.get(i) {
-        Some(z) => Ok(z),
-        None => super::finset::index_err(i, p.len()),
-    }
+/// A site-anchored point with per-axis grains `(u_0, ..., u_{n-1})`.
+/// Invariant: every coordinate has `Kind::None`.
+#[derive(Debug, Clone)]
+pub struct Pt {
+    site: SiteId,
+    coords: Vec<Z>,
 }
 
-/// Every coordinate of a point must be unkinded (`Kind::None`) and share one
-/// uniform grain `u` (spec §3.2: `Pt[n, Z[w]@u]`). Kind is checked before grain.
-fn check_coord(z: &Z, expected_grain: &Grain) -> KResult<()> {
+fn check_unkinded(z: &Z) -> KResult<()> {
     if z.kind() != Kind::None {
         return err(
             ErrorCode::KindMismatch,
             format!("point coordinate must be unkinded, got {:?}", z.kind()),
         );
     }
-    if z.grain() != expected_grain {
+    Ok(())
+}
+
+impl Pt {
+    /// Per-axis point at `site`. Rejects empty coordinate lists (`WidthMismatch`)
+    /// or any coordinate with `Kind != Kind::None` (`KindMismatch`).
+    pub fn new(site: SiteId, coords: Vec<Z>) -> KResult<Pt> {
+        if coords.is_empty() {
+            return err(ErrorCode::WidthMismatch, "point must have dimension >= 1");
+        }
+        for c in &coords {
+            check_unkinded(c)?;
+        }
+        Ok(Pt { site, coords })
+    }
+
+    /// Homogeneous shorthand (`SiteId::HOMOGENEOUS`).
+    pub fn homogeneous(coords: Vec<Z>) -> KResult<Pt> {
+        Pt::new(SiteId::HOMOGENEOUS, coords)
+    }
+
+    /// Uniform-grain shorthand: verifies all coordinates share one grain (else `GrainMismatch`).
+    pub fn uniform(site: SiteId, coords: Vec<Z>) -> KResult<Pt> {
+        let pt = Pt::new(site, coords)?;
+        let Some(u0) = pt.coords.first().map(Z::grain) else {
+            return err(ErrorCode::WidthMismatch, "uniform point: at least one coordinate required");
+        };
+        for c in pt.coords.iter().skip(1) {
+            if c.grain() != u0 {
+                return err(
+                    ErrorCode::GrainMismatch,
+                    format!("uniform point: mixed coordinate grains {} and {}", u0, c.grain()),
+                );
+            }
+        }
+        Ok(pt)
+    }
+
+    /// Site anchor of this point.
+    pub fn site(&self) -> SiteId {
+        self.site
+    }
+
+    /// Dimension `n`.
+    pub fn dim(&self) -> usize {
+        self.coords.len()
+    }
+
+    /// Coordinate slice.
+    pub fn coords(&self) -> &[Z] {
+        &self.coords
+    }
+
+    /// Per-axis grains `(u_0, ..., u_{n-1})`.
+    pub fn axis_grains(&self) -> Vec<Grain> {
+        self.coords.iter().map(|c| c.grain().clone()).collect()
+    }
+}
+
+fn check_same_site(a: &Pt, b: &Pt, op: &str) -> KResult<()> {
+    if a.site != b.site {
         return err(
-            ErrorCode::GrainMismatch,
-            format!("mixed coordinate grains {} and {}", expected_grain, z.grain()),
+            ErrorCode::UndeclaredSymmetry,
+            format!("{op}: cross-site points {} and {} require TransportCert", a.site, b.site),
         );
     }
     Ok(())
 }
 
-/// `axis_i(A, B) : Len<axis>[w+1]@u` — signed step count along axis `i`.
+/// Signed displacement along axis `i` -> `Z` with `Kind::Axis(i)` and `site: Some(a.site)`.
 pub fn axis(i: usize, a: &Pt, b: &Pt) -> KResult<Z> {
-    let ca = coord(a, i)?;
-    let cb = coord(b, i)?;
-    check_coord(ca, ca.grain())?;
-    check_coord(cb, ca.grain())?;
-    Ok(cb.sub(ca)?.with_kind(Kind::Axis))
+    check_same_site(a, b, "axis")?;
+    if a.dim() != b.dim() {
+        return size_err(a.dim(), b.dim());
+    }
+    let ca = a.coords.get(i).ok_or_else(|| index_err::<Z>(i, a.dim()).err().unwrap_or_else(|| super::error::overflow("axis index")))?;
+    let cb = b.coords.get(i).ok_or_else(|| index_err::<Z>(i, b.dim()).err().unwrap_or_else(|| super::error::overflow("axis index")))?;
+    Ok(cb.sub(ca)?.with_kind(Kind::Axis(i)).with_site(Some(a.site)))
 }
 
-/// `path(A, B) : Len<path>[w+1+clog2 n]@u` — taxicab count `Σ|dᵢ|`.
+/// Taxicab path count `Σ|b_i - a_i|` -> `Z` with `Kind::Path` and `site: Some(a.site)`.
+/// Requires all axes to share one uniform grain (else `GrainMismatch`).
 pub fn path(a: &Pt, b: &Pt) -> KResult<Z> {
-    if a.len() != b.len() {
-        return size_err(a.len(), b.len());
+    check_same_site(a, b, "path")?;
+    if a.dim() != b.dim() {
+        return size_err(a.dim(), b.dim());
     }
-    let first = coord(a, 0)?;
-    let u = first.grain();
+    let Some(u) = a.coords.first().map(Z::grain) else {
+        return err(ErrorCode::WidthMismatch, "path: at least one coordinate required");
+    };
     let mut w = 0u32;
     let mut total: i128 = 0;
-    for (x, y) in a.iter().zip(b) {
-        check_coord(x, u)?;
-        check_coord(y, u)?;
+    for (x, y) in a.coords.iter().zip(&b.coords) {
+        if x.grain() != u {
+            return err(ErrorCode::GrainMismatch, format!("path: mixed coordinate grains {} and {}", u, x.grain()));
+        }
+        if y.grain() != u {
+            return err(ErrorCode::GrainMismatch, format!("path: mixed coordinate grains {} and {}", u, y.grain()));
+        }
         let d = y.sub(x)?;
         w = w.max(d.width());
         total = total
             .checked_add(d.value().checked_abs().unwrap_or(i128::MAX))
-            .ok_or_else(|| super::error::overflow("path"))?;
+            .ok_or_else(|| overflow("path"))?;
     }
-    let w = w.saturating_add(clog2(wide(a.len())));
-    if w > super::scalar::MAX_WIDTH {
-        return Err(super::error::overflow("path width exceeds MAX_WIDTH"));
+    let w = w.saturating_add(clog2(wide(a.dim())));
+    if w > MAX_WIDTH {
+        return Err(overflow("path width exceeds MAX_WIDTH"));
     }
-    // Σ of n terms each < 2^(w_d − 1) fits Z[w_d + clog2 n].
-    Ok(Z::new(total, w, u.clone())?.with_kind(Kind::Path))
+    Ok(Z::new(total, w, u.clone())?.with_kind(Kind::Path).with_site(Some(a.site)))
 }
 
-fn d2(a: &Pt, b: &Pt) -> KResult<(Z, Z)> {
-    if a.len() != 2 || b.len() != 2 {
-        return err(ErrorCode::WidthMismatch, "quadrances need Pt[2, …]");
+/// A sealed symmetric grain-typed integer bilinear form `M` on axis grains `(u_0, ..., u_{n-1})`
+/// producing target quadrance grain `g_Q`.
+#[derive(Debug, Clone)]
+pub struct Form {
+    id: FormId,
+    tag: Option<String>,
+    axis_grains: Vec<Grain>,
+    target_grain: Grain,
+    entries: Vec<Vec<Z>>,
+}
+
+impl Form {
+    /// Construct and seal a symmetric grain-typed bilinear form.
+    /// Zero entries (`v == 0`) adopt the required slot grain `g_Q / (u_i · u_j)` automatically.
+    pub fn new(
+        tag: Option<String>,
+        axis_grains: Vec<Grain>,
+        target_grain: Grain,
+        entries: Vec<Vec<Z>>,
+    ) -> KResult<Form> {
+        let n = axis_grains.len();
+        if n == 0 || entries.len() != n {
+            return err(
+                ErrorCode::WidthMismatch,
+                format!("form dimension mismatch: {n} axis grains vs {} rows", entries.len()),
+            );
+        }
+        for (i, row) in entries.iter().enumerate() {
+            if row.len() != n {
+                return err(
+                    ErrorCode::WidthMismatch,
+                    format!("form row {i} has length {}, expected {n}", row.len()),
+                );
+            }
+        }
+        let mut normalized: Vec<Vec<Z>> = Vec::with_capacity(n);
+        for (i, (row_in, axis_i)) in entries.iter().zip(&axis_grains).enumerate() {
+            let mut row_norm = Vec::with_capacity(n);
+            for (j, (entry, axis_j)) in row_in.iter().zip(&axis_grains).enumerate() {
+                if entry.kind() != Kind::None {
+                    return err(
+                        ErrorCode::KindMismatch,
+                        format!("form entry ({i},{j}) must be unkinded, got {:?}", entry.kind()),
+                    );
+                }
+                let transposed = entries.get(j).and_then(|r| r.get(i)).map_or(entry.value(), Z::value);
+                if entry.value() != transposed {
+                    return err(
+                        ErrorCode::NotCanonical,
+                        format!(
+                            "form is not symmetric at ({i},{j}): {} vs {}",
+                            entry.value(),
+                            transposed
+                        ),
+                    );
+                }
+                let ui_uj = axis_i.mul(axis_j)?;
+                let expected = target_grain.div(&ui_uj)?;
+                if entry.value() == 0 {
+                    row_norm.push(Z::new(0, entry.width(), expected)?);
+                } else {
+                    if entry.grain() != &expected {
+                        return err(
+                            ErrorCode::GrainMismatch,
+                            format!(
+                                "form entry ({i},{j}) has grain {}, expected {}",
+                                entry.grain(),
+                                expected
+                            ),
+                        );
+                    }
+                    row_norm.push(entry.clone().with_site(None));
+                }
+            }
+            normalized.push(row_norm);
+        }
+
+        // Canonical deterministic SHA-256 FormId over (optional_tag, axis_grains, target_grain, entries).
+        let mut buf: Vec<u8> = Vec::new();
+        buf.extend_from_slice(b"granum:form:v0.3:");
+        match &tag {
+            Some(t) => {
+                buf.push(1);
+                buf.extend_from_slice(&(t.len() as u64).to_be_bytes());
+                buf.extend_from_slice(t.as_bytes());
+            }
+            None => buf.push(0),
+        }
+        buf.extend_from_slice(&(n as u64).to_be_bytes());
+        for g in &axis_grains {
+            g.encode_canonical(&mut buf);
+        }
+        target_grain.encode_canonical(&mut buf);
+        for row in &normalized {
+            for e in row {
+                buf.extend_from_slice(&e.value().to_be_bytes());
+            }
+        }
+        let id = FormId::from_bytes(sha256(&buf));
+
+        Ok(Form { id, tag, axis_grains, target_grain, entries: normalized })
     }
-    let a0 = coord(a, 0)?;
-    let a1 = coord(a, 1)?;
-    let b0 = coord(b, 0)?;
-    let b1 = coord(b, 1)?;
-    let u = a0.grain();
-    check_coord(a0, u)?;
-    check_coord(a1, u)?;
-    check_coord(b0, u)?;
-    check_coord(b1, u)?;
-    Ok((b0.sub(a0)?, b1.sub(a1)?))
-}
 
-/// `Q_b(A, B) = dx² + dy² : Len<quad_b>[2w+3]@u²`.
-#[allow(non_snake_case)]
-pub fn Q_b(a: &Pt, b: &Pt) -> KResult<Z> {
-    let (dx, dy) = d2(a, b)?;
-    Ok(dx.mul(&dx)?.add(&dy.mul(&dy)?)?.with_kind(Kind::QuadB))
-}
+    /// Canonical [`FormId`].
+    pub fn id(&self) -> FormId {
+        self.id
+    }
 
-/// `Q_r(A, B) = dx² − dy² : Len<quad_r>[2w+3]@u²`.
-#[allow(non_snake_case)]
-pub fn Q_r(a: &Pt, b: &Pt) -> KResult<Z> {
-    let (dx, dy) = d2(a, b)?;
-    Ok(dx.mul(&dx)?.sub(&dy.mul(&dy)?)?.with_kind(Kind::QuadR))
-}
+    /// Optional nominal tag.
+    pub fn tag(&self) -> Option<&str> {
+        self.tag.as_deref()
+    }
 
-/// `Q_g(A, B) = 2·dx·dy : Len<quad_g>[2w+3]@u²` (computed as `dx·dy + dx·dy`).
-#[allow(non_snake_case)]
-pub fn Q_g(a: &Pt, b: &Pt) -> KResult<Z> {
-    let (dx, dy) = d2(a, b)?;
-    let m = dx.mul(&dy)?;
-    Ok(m.add(&m)?.with_kind(Kind::QuadG))
+    /// Dimension `n`.
+    pub fn dim(&self) -> usize {
+        self.axis_grains.len()
+    }
+
+    /// Axis grains `(u_0, ..., u_{n-1})`.
+    pub fn axis_grains(&self) -> &[Grain] {
+        &self.axis_grains
+    }
+
+    /// Target quadrance grain `g_Q`.
+    pub fn target_grain(&self) -> &Grain {
+        &self.target_grain
+    }
+
+    /// Normalized symmetric matrix entries.
+    pub fn entries(&self) -> &[Vec<Z>] {
+        &self.entries
+    }
+
+    /// Bilinear form `u^T M v` at `site` -> unkinded `Z` at `Some(site)` with grain `target_grain`.
+    /// Unit entries (`-1, 0, 1`) multiply via `Z::tern_mul` (adding 0 bits of width), matching
+    /// v0.2's `2w + 3` rule for `BLUE`/`RED`/`GREEN` on 2D `Z[w]` points.
+    pub fn dot_vec(&self, site: SiteId, u: &[Z], v: &[Z]) -> KResult<Z> {
+        let n = self.dim();
+        if u.len() != n || v.len() != n {
+            return err(
+                ErrorCode::WidthMismatch,
+                format!("dot_vec: expected dim {n}, got ({}, {})", u.len(), v.len()),
+            );
+        }
+        for (i, ((ui, vi), axis_i)) in u.iter().zip(v).zip(&self.axis_grains).enumerate() {
+            check_unkinded(ui)?;
+            check_unkinded(vi)?;
+            if ui.grain() != axis_i {
+                return err(
+                    ErrorCode::GrainMismatch,
+                    format!("dot_vec: u[{i}] grain {} != axis grain {}", ui.grain(), axis_i),
+                );
+            }
+            if vi.grain() != axis_i {
+                return err(
+                    ErrorCode::GrainMismatch,
+                    format!("dot_vec: v[{i}] grain {} != axis grain {}", vi.grain(), axis_i),
+                );
+            }
+        }
+        let mut terms: Vec<Z> = Vec::new();
+        for (row, ui) in self.entries.iter().zip(u) {
+            for (m, vj) in row.iter().zip(v) {
+                if m.value() == 0 {
+                    continue;
+                }
+                let uv = ui.mul(vj)?;
+                let term = match m.value() {
+                    1 => Z::new(uv.value(), uv.width(), self.target_grain.clone())?,
+                    -1 => Z::new(uv.value(), uv.width(), self.target_grain.clone())?.tern_mul(Tern::Neg),
+                    _ => m.mul(&uv)?,
+                };
+                terms.push(term);
+            }
+        }
+        if terms.is_empty() {
+            return Ok(Z::new(0, 1, self.target_grain.clone())?.with_site(Some(site)));
+        }
+        let Some(first) = terms.first() else {
+            return Ok(Z::new(0, 1, self.target_grain.clone())?.with_site(Some(site)));
+        };
+        let mut acc = first.clone();
+        for t in terms.iter().skip(1) {
+            acc = acc.add(t)?;
+        }
+        Ok(acc.with_site(Some(site)))
+    }
+
+    /// Quadrance `v^T M v` at `site` -> `Z` with `Kind::Quad(self.id)` and `site: Some(site)`.
+    pub fn quad_vec(&self, site: SiteId, v: &[Z]) -> KResult<Z> {
+        Ok(self.dot_vec(site, v, v)?.with_kind(Kind::Quad(self.id)))
+    }
+
+    /// Quadrance `(b - a)^T M (b - a)` between two points at the same site.
+    /// Fails with `UndeclaredSymmetry` if `a.site() != b.site()`.
+    pub fn quad(&self, a: &Pt, b: &Pt) -> KResult<Z> {
+        check_same_site(a, b, "quad")?;
+        if a.dim() != self.dim() || b.dim() != self.dim() {
+            return err(
+                ErrorCode::WidthMismatch,
+                format!("quad: form dim {} vs points ({}, {})", self.dim(), a.dim(), b.dim()),
+            );
+        }
+        let mut diff = Vec::with_capacity(self.dim());
+        for (x, y) in a.coords.iter().zip(&b.coords) {
+            diff.push(y.sub(x)?);
+        }
+        self.quad_vec(a.site, &diff)
+    }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::kernel::grain::Grain;
 
-    fn pt(x: i128, y: i128) -> Vec<Z> {
-        let px = Grain::unit("px");
-        vec![Z::new(x, 8, px.clone()).unwrap(), Z::new(y, 8, px).unwrap()]
+    fn px() -> Grain {
+        Grain::unit("px")
     }
 
-    /// Spec example 2 (suite RT-02 values).
+    fn tick() -> Grain {
+        Grain::unit("tick")
+    }
+
+    fn blue_form(u: Grain) -> Form {
+        let u2 = u.mul(&u).unwrap();
+        let one = Z::lit(1).unwrap();
+        let zero = Z::lit(0).unwrap();
+        Form::new(None, vec![u.clone(), u], u2, vec![vec![one.clone(), zero.clone()], vec![zero, one]]).unwrap()
+    }
+
+    fn red_form(u: Grain) -> Form {
+        let u2 = u.mul(&u).unwrap();
+        let one = Z::lit(1).unwrap();
+        let neg = Z::lit(-1).unwrap();
+        let zero = Z::lit(0).unwrap();
+        Form::new(None, vec![u.clone(), u], u2, vec![vec![one, zero.clone()], vec![zero, neg]]).unwrap()
+    }
+
     #[test]
-    fn pythagoras_with_kinds() {
-        let (r1, r2, r3) = (pt(3, 0), pt(0, 4), pt(0, 0));
-        let k1 = Q_b(&r2, &r3).unwrap();
-        let k2 = Q_b(&r1, &r3).unwrap();
-        let k3 = Q_b(&r1, &r2).unwrap();
-        assert_eq!((k1.value(), k1.width(), k1.kind()), (16, 19, Kind::QuadB));
-        assert_eq!(k1.grain().to_string(), "px^2");
-        assert_eq!((k2.value(), k3.value()), (9, 25));
-        assert!(k1.add(&k2).unwrap().eq_value(&k3).unwrap());
-        let p = path(&r1, &r2).unwrap();
+    fn quadrance_widths_and_kind_separation() {
+        let a = Pt::uniform(SiteId::HOMOGENEOUS, vec![Z::new(0, 8, px()).unwrap(), Z::new(0, 8, px()).unwrap()]).unwrap();
+        let b = Pt::uniform(SiteId::HOMOGENEOUS, vec![Z::new(3, 8, px()).unwrap(), Z::new(4, 8, px()).unwrap()]).unwrap();
+        let fb = blue_form(px());
+        let fr = red_form(px());
+        let qb = fb.quad(&a, &b).unwrap();
+        let qr = fr.quad(&a, &b).unwrap();
+        assert_eq!((qb.value(), qb.width(), qb.kind()), (25, 19, Kind::Quad(fb.id())));
+        assert_eq!((qr.value(), qr.width(), qr.kind()), (-7, 19, Kind::Quad(fr.id())));
+        // RJ-18: Q_b + Q_r is KindMismatch.
+        assert_eq!(qb.add(&qr).unwrap_err().code, ErrorCode::KindMismatch);
+        // Axis(0) vs Axis(1) is KindMismatch.
+        let ax0 = axis(0, &a, &b).unwrap();
+        let ax1 = axis(1, &a, &b).unwrap();
+        assert_eq!(ax0.add(&ax1).unwrap_err().code, ErrorCode::KindMismatch);
+        // Path works on uniform grain.
+        let p = path(&a, &b).unwrap();
         assert_eq!((p.value(), p.width(), p.kind()), (7, 10, Kind::Path));
-        let e = k3.add(&p).unwrap_err();
-        // Spec Example 2 / suite RJ-37: `K3 + P` is KindMismatch (kind checked before grain).
-        assert_eq!(e.code, ErrorCode::KindMismatch);
-        assert_eq!(axis(1, &r1, &r2).unwrap().value(), 4);
     }
 
-    /// Suite CH-01 and the chromogeometry identity Q_b² = Q_r² + Q_g².
     #[test]
-    fn chromogeometry_identity() {
-        let (o, v) = (pt(0, 0), pt(3, 4));
-        let (b, r, g) = (Q_b(&o, &v).unwrap(), Q_r(&o, &v).unwrap(), Q_g(&o, &v).unwrap());
-        assert_eq!((b.value(), r.value(), g.value()), (25, -7, 24));
-        assert_eq!(b.add(&r).unwrap_err().code, ErrorCode::KindMismatch);
-        // Products drop the kind, so the identity is well-typed.
-        let lhs = b.mul(&b).unwrap();
-        let rhs = r.mul(&r).unwrap().add(&g.mul(&g).unwrap()).unwrap();
-        assert!(lhs.eq_value(&rhs).unwrap());
-        for (x1, y1, x2, y2) in [(-127, 127, 127, -127), (5, -9, -3, 100), (0, 0, 0, 0)] {
-            let (a, c) = (pt(x1, y1), pt(x2, y2));
-            let (b, r, g) = (Q_b(&a, &c).unwrap(), Q_r(&a, &c).unwrap(), Q_g(&a, &c).unwrap());
-            let rhs = r.mul(&r).unwrap().add(&g.mul(&g).unwrap()).unwrap();
-            assert!(b.mul(&b).unwrap().eq_value(&rhs).unwrap());
-        }
-    }
+    fn mixed_grain_spacetime_form_and_site_isolation() {
+        let px2 = px().mul(&px()).unwrap();
+        let c2_grain = px2.div(&tick().mul(&tick()).unwrap()).unwrap();
+        let m_tt = Z::new(1, 4, c2_grain).unwrap();
+        let m_xx = Z::new(-1, 4, Grain::one()).unwrap();
+        let z0 = Z::lit(0).unwrap();
+        let mink = Form::new(
+            Some("spacetime_1p1".to_string()),
+            vec![tick(), px()],
+            px2.clone(),
+            vec![vec![m_tt, z0.clone()], vec![z0, m_xx]],
+        )
+        .unwrap();
 
-    /// Regression: mixed coordinate grains and pre-kinded coordinates are rejected.
-    #[test]
-    fn rejects_mixed_coordinate_grains_and_prekinded_coords() {
-        let px = Grain::unit("px");
-        let tick = Grain::unit("tick");
-        let a = vec![Z::new(0, 8, px.clone()).unwrap(), Z::new(0, 8, tick.clone()).unwrap()];
-        let b = vec![Z::new(1, 8, px.clone()).unwrap(), Z::new(1, 8, tick).unwrap()];
-        assert_eq!(path(&a, &b).unwrap_err().code, ErrorCode::GrainMismatch);
-        assert_eq!(Q_g(&a, &b).unwrap_err().code, ErrorCode::GrainMismatch);
-        assert_eq!(Q_b(&a, &b).unwrap_err().code, ErrorCode::GrainMismatch);
-        assert_eq!(Q_r(&a, &b).unwrap_err().code, ErrorCode::GrainMismatch);
+        let p0 = Pt::new(SiteId(0), vec![Z::new(0, 8, tick()).unwrap(), Z::new(0, 8, px()).unwrap()]).unwrap();
+        let p1 = Pt::new(SiteId(0), vec![Z::new(5, 8, tick()).unwrap(), Z::new(3, 8, px()).unwrap()]).unwrap();
+        let q0 = mink.quad(&p0, &p1).unwrap();
+        assert_eq!(q0.value(), 16);
+        assert_eq!(q0.grain(), &px2);
+        assert_eq!(q0.site(), Some(SiteId(0)));
 
-        let ka = vec![Z::new(0, 8, px.clone()).unwrap().with_kind(Kind::Axis), Z::new(0, 8, px.clone()).unwrap()];
-        let kb = vec![Z::new(1, 8, px.clone()).unwrap().with_kind(Kind::Axis), Z::new(1, 8, px).unwrap()];
-        assert_eq!(axis(0, &ka, &kb).unwrap_err().code, ErrorCode::KindMismatch);
-        assert_eq!(path(&ka, &kb).unwrap_err().code, ErrorCode::KindMismatch);
-        assert_eq!(Q_g(&ka, &kb).unwrap_err().code, ErrorCode::KindMismatch);
-        assert_eq!(Q_b(&ka, &kb).unwrap_err().code, ErrorCode::KindMismatch);
-        assert_eq!(Q_r(&ka, &kb).unwrap_err().code, ErrorCode::KindMismatch);
+        // Path rejects mixed-grain points.
+        assert_eq!(path(&p0, &p1).unwrap_err().code, ErrorCode::GrainMismatch);
+
+        // Cross-site points fail closed with UndeclaredSymmetry.
+        let q_pt = Pt::new(SiteId(1), vec![Z::new(1, 8, tick()).unwrap(), Z::new(1, 8, px()).unwrap()]).unwrap();
+        assert_eq!(mink.quad(&p0, &q_pt).unwrap_err().code, ErrorCode::UndeclaredSymmetry);
+        assert_eq!(axis(0, &p0, &q_pt).unwrap_err().code, ErrorCode::UndeclaredSymmetry);
     }
 }
