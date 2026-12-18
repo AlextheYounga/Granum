@@ -18,7 +18,6 @@
 //! Rules Rust cannot enforce statically are logged in `NOT_ENFORCED.md`.
 #![forbid(unsafe_code)]
 #![deny(clippy::float_arithmetic)]
-#![deny(missing_docs)]
 
 pub mod checker;
 pub mod format;

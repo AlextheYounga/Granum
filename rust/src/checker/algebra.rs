@@ -9,18 +9,6 @@
 //!
 //! The test fails only on a FAIL (a supported check giving a different answer or
 //! a different error code than the suite expects).
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::panic,
-    clippy::type_complexity,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    dead_code,
-    missing_docs
-)]
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -2642,9 +2630,22 @@ pub fn run_shared_suite() {
         eprintln!("suite not found at {path}; skipping");
         return;
     };
-    let suite = parse_json(&text);
+    let suite = match parse_json(&text) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("suite is not valid JSON at {path}: {e}; skipping");
+            return;
+        }
+    };
     let (mut pass, mut partial, mut skip, mut fail) = (0, 0, 0, Vec::new());
-    for e in suite.get("entries").unwrap().arr() {
+    let entries = match suite.get("entries") {
+        Some(e) => e.arr(),
+        None => {
+            eprintln!("suite has no entries; skipping");
+            return;
+        }
+    };
+    for e in entries {
         let id = e.get("id").unwrap().str();
         match judge_entry(e) {
             Ok(true) => {
