@@ -4,8 +4,8 @@
 `entries` or `format_tests` in `schema_v0.2/wildberger_suite_v0.2.json` or
 `schema_v0.2/causal_suite_v02_preview.json`). It judges the entry with the same code the
 conformance harness uses and prints **exactly one line** of JSON to stdout. The judging
-code is not reimplemented: the binary compiles `tests/suite.rs` and `tests/causal.rs` in as
-modules and calls their `judge_entry` / `judge_format_test` / `check`.
+code is not reimplemented: both the CLI binary and the conformance test harnesses call the
+shared `granum_kernel::checker` module (`src/checker/`).
 
 It always uses v0.2 semantics. `GRANUM_SPEC` is forced to `0.2`, whatever the environment says.
 
@@ -18,15 +18,16 @@ cd rust && cargo build --release
 ./target/release/granum_check --suite causal claim.json
 ```
 
-`--suite wildberger|causal` picks the runner. If you leave it out, the binary guesses from
-the entry. It checks `area` first, then `source[].ref`, then the check keys used only by the
-causal suite, and falls back to Wildberger. The guess is right for every entry in both live
+`--suite wildberger|causal` picks the runner. If you leave it out, the binary routes strictly
+from the semantic `check` payload (never from non-semantic metadata such as `area`, `source`,
+`id`, or `title`), dispatching causal-set methods and order/poset constructs to the causal
+runner and everything else to the algebra runner. The guess is right for every entry in both live
 suites, but a GUI should pass `--suite` when it knows which suite the entry came from.
 
 ## Output (one line)
 
 ```json
-{"verdict":"pass|reject|undetermined|skip|format_error",
+{"verdict":"pass|reject|undetermined|skip|format_error|internal_error",
  "tag":"<kernel error tag, e.g. KindMismatch, CertificateInvalid[trans], EstimateAsExact[undetermined]> | null",
  "path":"<A1 constructor path of a KindMismatch, e.g. order.R> | null",
  "reason":"<short plain-English explanation>",
@@ -47,6 +48,7 @@ suites, but a GUI should pass `--suite` when it knows which suite the entry came
 | `undetermined` | the kernel raised `EstimateAsExact[undetermined]` (ADDENDUM A4.5) | 0 |
 | `skip` | the kernel does not support the claim (Box[w], width > 128, pdiv_exact/coeff/spr/fct, …). `partial:true` means only the numeric parts were checked (KD-07) | 3 |
 | `format_error` | the input is not valid JSON, is not an object, or the entry is malformed (envelope, closed objects, v0.2 shape rules, missing fields) | 2 |
+| `internal_error` | unexpected internal checker panic caught at the top-level boundary | 4 |
 
 For a `method: "reject"` entry, `verdict`/`tag` show what the kernel actually concluded about
 the **inner** claim, and `matches_expected` shows whether that conclusion is the one the entry

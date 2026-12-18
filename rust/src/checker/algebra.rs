@@ -1,11 +1,11 @@
 //! Conformance runner: checks `granum_kernel` against the shared algebra suite
 //! (`../tests/wildberger_suite.json`, read-only).
 //!
-//! Supported methods: `compute`, `grid`, `process` (bounded numeric runs, via
-//! the kernel's `Process`/`run`), `reject` and `all` over those. Symbolic methods
-//! (`identity`, `sos`, `sos_multi`, symbolic process runs and `inductive`
-//! certificates) and `mset` box arithmetic are reported as SKIP/PARTIAL: they need
-//! a polynomial-identity engine / `Box[w]`, which v0 does not have.
+//! Supported methods: `compute`, `grid`, `identity`, `sos`, `sos_multi`,
+//! `process` (bounded numeric runs via the kernel's `Process`/`run`), `reject`,
+//! and `all`. Only `mset` box arithmetic (`Box[w]`), `Z`/`N` scalar domains
+//! wider than 128 bits, `decimal` display checks, and symbolic/inductive
+//! process proofs remain SKIP/PARTIAL.
 //!
 //! The test fails only on a FAIL (a supported check giving a different answer or
 //! a different error code than the suite expects).
@@ -41,7 +41,7 @@ use super::common::{self, *};
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct QCtx {
     grain: char,
-    lim: Option<i128>,
+    lim: Option<crate::BigInt>,
 }
 
 #[derive(Debug, Clone)]
@@ -63,8 +63,7 @@ fn chk(c: QCtx, r: Rat) -> KResult<QW> {
     if c.grain == 'N' && r.is_neg() {
         return Err(KernelError::new(ErrorCode::NotInGrain, format!("{r} is negative (grain N)")));
     }
-    if let Some(l) = c.lim {
-        let lim = crate::BigInt::from_u128(l.unsigned_abs());
+    if let Some(lim) = c.lim {
         if r.num_big().abs() > lim || r.den_big() > lim {
             return Err(KernelError::new(ErrorCode::Overflow, format!("{r} exceeds the domain width")));
         }
@@ -120,20 +119,29 @@ trait Dom: ExactField + fmt::Display {
 
 fn parse_rat_str(s: &str) -> Option<Rat> {
     match s.split_once('/') {
-        Some((n, d)) => Rat::ratio(n.trim().parse().ok()?, d.trim().parse().ok()?).ok(),
-        None => Some(Rat::from_int(s.trim().parse().ok()?)),
+        Some((n, d)) => {
+            let num = crate::BigInt::from_decimal(n.trim()).ok()?;
+            let den = crate::BigInt::from_decimal(d.trim()).ok()?;
+            Rat::ratio_big(num, den).ok()
+        }
+        None => crate::BigInt::from_decimal(s.trim()).ok().map(Rat::from_bigint),
     }
 }
 
 impl Dom for QW {
     fn lit(c: &QCtx, v: &J) -> KResult<QW> {
         let r = match v {
-            J::Num(s) | J::Str(s) => parse_rat_str(s),
+            J::Num(s) | J::Str(s) => {
+                if s.contains('.') || s.contains('e') || s.contains('E') {
+                    return Err(KernelError::new(ErrorCode::FloatLiteral, format!("float/decimal literal {v:?} is forbidden")));
+                }
+                parse_rat_str(s)
+            }
             _ => None,
         };
         match r {
             Some(r) => chk(*c, r),
-            None => Err(KernelError::new(ErrorCode::Overflow, format!("literal {v:?} does not fit the i128 backing"))),
+            None => Err(KernelError::new(ErrorCode::Overflow, format!("literal {v:?} does not fit the 1024-bit BigInt backing"))),
         }
     }
     fn to_int(&self) -> Option<i128> {
@@ -371,14 +379,18 @@ impl<F: Dom> Ev<'_, F> {
     }
 }
 
-fn eval<F: Dom>(c: &F::Ctx, env: &BTreeMap<String, V<F>>, src: &str) -> R<V<F>> {
-    let e = parse_expr(src).map_err(|msg| {
+fn parse_expr_alg(src: &str) -> R<E> {
+    parse_expr(src).map_err(|msg| {
         if msg.contains("decimal/float literal") {
             Fail::Kernel(KernelError::new(ErrorCode::FloatLiteral, msg))
         } else {
             Fail::Mismatch(msg)
         }
-    })?;
+    })
+}
+
+fn eval<F: Dom>(c: &F::Ctx, env: &BTreeMap<String, V<F>>, src: &str) -> R<V<F>> {
+    let e = parse_expr_alg(src)?;
     Ev { c, env }.ev(&e)
 }
 
@@ -647,7 +659,7 @@ fn m_compute_typed(c: &J) -> R<()> {
     }
     for l in c.get("let").map(J::arr).unwrap_or(&[]) {
         let (name, src) = (l.arr()[0].str().to_string(), l.arr()[1].str());
-        let v = typed_ev(&env, &parse_expr(src).map_err(Fail::Mismatch)?)?;
+        let v = typed_ev(&env, &parse_expr_alg(src)?)?;
         if let (Some(d), TV::S(z)) = (types.get("declare").and_then(|d| d.get(&name)), &v) {
             if let Some(k) = d.get("kind") {
                 if parse_kind(k.str())? != z.kind() {
@@ -908,7 +920,11 @@ fn m_identity(c: &J) -> R<()> {
         return Err(Fail::Unsupported("field_p on identity not yet supported".into()));
     }
     let se = sym_env(c)?;
-    for cl in c.get("claims").unwrap().arr() {
+    let claims = c.get("claims").ok_or_else(|| Fail::Format(FormatError::new("identity: missing required 'claims'")))?.arr();
+    for cl in claims {
+        if cl.arr().len() < 2 {
+            return Err(Fail::Format(FormatError::new("identity: each claim must be a [lhs, rhs] pair")));
+        }
         let side = |i: usize| -> R<V<SymQ>> { eval(&se.ctx, &se.env, cl.arr()[i].str()) };
         sym_same(&side(0)?, &side(1)?, se.weights.as_ref())?;
     }
@@ -1012,7 +1028,10 @@ fn with_domain<T>(d: Option<&J>, q: impl FnOnce(QCtx) -> R<T>, f: impl FnOnce(Fi
         return f(field);
     }
     let lim = match width {
-        Some(w) => Some(crate::kernel::scalar::z_limit(w as u32)?),
+        Some(w) => {
+            let w32 = u32::try_from(w).map_err(|_| KernelError::new(ErrorCode::WidthMismatch, "width out of range"))?;
+            Some(crate::BigInt::signed_limit(w32)?)
+        }
         None => None,
     };
     let g = grain.chars().next().unwrap_or('Q');
@@ -1089,7 +1108,7 @@ fn run_lets_v02<F: Dom>(
     use crate::library::estcmp::{self, Span};
     for l in lets.arr() {
         let (name, src) = (l.arr()[0].str().to_string(), l.arr()[1].str());
-        let e = parse_expr(src).map_err(Fail::Mismatch)?;
+        let e = parse_expr_alg(src)?;
         if let E::Call(f, args) = &e {
             if COMPARISONS.contains(&f.as_str()) {
                 if args.len() != 2 {
@@ -1150,6 +1169,12 @@ fn compute<F: Dom>(ctx: &F::Ctx, c: &J) -> R<()> {
             env.insert(k.clone(), lit_value::<F>(ctx, v)?);
         }
     }
+    // `nonzero` hypotheses on concrete values are checked, not assumed.
+    for h in c.get("nonzero").map(J::arr).unwrap_or(&[]) {
+        if scalar(&eval(ctx, &env, h.str())?)?.is_zero() {
+            return mismatch(format!("nonzero hypothesis {} is false", h.str()));
+        }
+    }
     if spec_v02_shapes() {
         run_lets_v02(ctx, c.get("let").unwrap_or(&J::Null), &mut env, &ests, &mut tris)?;
         for (k, v) in c.get("expect").map(J::obj).unwrap_or(&[]) {
@@ -1161,14 +1186,7 @@ fn compute<F: Dom>(ctx: &F::Ctx, c: &J) -> R<()> {
                 }
             }
         }
-    }
-    // `nonzero` hypotheses on concrete values are checked, not assumed.
-    for h in c.get("nonzero").map(J::arr).unwrap_or(&[]) {
-        if scalar(&eval(ctx, &env, h.str())?)?.is_zero() {
-            return mismatch(format!("nonzero hypothesis {} is false", h.str()));
-        }
-    }
-    if !spec_v02_shapes() {
+    } else {
         run_lets(ctx, c.get("let").unwrap_or(&J::Null), &mut env)?;
     }
     if let Some(exp) = c.get("expect") {
@@ -1313,7 +1331,7 @@ fn names(j: Option<&J>) -> Vec<String> {
 }
 
 fn exprs(j: Option<&J>) -> R<Vec<E>> {
-    j.map(J::arr).unwrap_or(&[]).iter().map(|v| parse_expr(v.str()).map_err(Fail::Mismatch)).collect()
+    j.map(J::arr).unwrap_or(&[]).iter().map(|v| parse_expr_alg(v.str())).collect()
 }
 
 fn gproc<'a, F: Dom>(ctx: &'a F::Ctx, c: &J, cell: &'a std::cell::RefCell<Option<KernelError>>) -> R<GProc<'a, F>> {
@@ -1329,7 +1347,11 @@ fn gproc<'a, F: Dom>(ctx: &'a F::Ctx, c: &J, cell: &'a std::cell::RefCell<Option
         env.insert(v.clone(), V::S(x.clone()));
         init.push(x);
     }
-    let step = vars.iter().map(|v| parse_expr(c.get("step").unwrap().get(v).unwrap().str()).map_err(Fail::Mismatch)).collect::<R<_>>()?;
+    let step_obj = c.get("step").ok_or_else(|| Fail::Format(FormatError::new("process: missing required 'step'")))?;
+    let step = vars.iter().map(|v| {
+        let expr_s = step_obj.get(v).ok_or_else(|| Fail::Format(FormatError::new(format!("process.step: missing variable '{v}'"))))?.str();
+        parse_expr_alg(expr_s)
+    }).collect::<R<_>>()?;
     Ok(GProc { c: ctx, vars, inames: names(c.get("input")), init, step, pre: exprs(c.get("pre_zero"))?, last_error: cell })
 }
 
@@ -1595,11 +1617,13 @@ fn proc_live<F: Dom>(ctx: &F::Ctx, c: &J, lv: &J) -> R<()> {
         if d == 0 {
             return Ok(false);
         }
+        let mut any = false;
         for i in alphabet {
             let sv = s.to_vec();
             if !p.precondition(&sv, i) {
                 continue;
             }
+            any = true;
             let (t, e) = p.step(sv, i);
             if !matches!(e, Emit::Out(_)) {
                 return Err(p.last_error.borrow_mut().take().unwrap_or_else(|| KernelError::new(ErrorCode::NonTotal, "halt")).into());
@@ -1612,7 +1636,7 @@ fn proc_live<F: Dom>(ctx: &F::Ctx, c: &J, lv: &J) -> R<()> {
                 return Ok(true);
             }
         }
-        Ok(all)
+        Ok(all && any)
     }
     let mut n_starts = 0i128;
     for pt in &pts {
@@ -1695,8 +1719,15 @@ fn unsupported_fields(c: &J) -> Option<String> {
     let m = c.get("method").map(J::str).unwrap_or("");
     let d = c.get("domain").or_else(|| c.get("run").and_then(|r| r.get("domain")));
     if let Some(d) = d {
-        if d.get("width").and_then(J::int).is_some_and(|w| w > 128) {
-            return Some("width > 128: crate MAX_WIDTH is 128 (no bigint backing in v0)".into());
+        let grain = d.get("grain").map(J::str).unwrap_or("Q");
+        if let Some(w) = d.get("width").and_then(J::int) {
+            if grain == "Q" {
+                if w > 1024 {
+                    return Some("width > 1024: exceeds 1024-bit BigInt ceiling".into());
+                }
+            } else if w > 128 {
+                return Some("width > 128: scalar Z/N MAX_WIDTH is 128".into());
+            }
         }
     }
     // v0.2 est literals {est, n, bound} are supported; rel literals are not
@@ -1894,8 +1925,9 @@ fn check_lowered(c: &J) -> R<bool> {
             }
         }
         "reject" => {
-            let want = c.get("expect_error").unwrap().str();
-            match check(c.get("inner").unwrap()) {
+            let want = c.get("expect_error").ok_or_else(|| Fail::Format(FormatError::new("reject: missing required 'expect_error'")))?.str();
+            let inner = c.get("inner").ok_or_else(|| Fail::Format(FormatError::new("reject: missing required 'inner'")))?;
+            match check(inner) {
                 Err(Fail::Kernel(e)) => {
                     if e.code.name() != want {
                         return mismatch(format!("raised {}, expected {want}: {e}", e.code));
@@ -1926,7 +1958,8 @@ fn check_lowered(c: &J) -> R<bool> {
         "identity" => symbolic(m_identity(c)).map(|_| true),
         "sos" => symbolic(m_sos(c)).map(|_| true),
         "sos_multi" => {
-            for b in c.get("blocks").unwrap().arr() {
+            let blocks = c.get("blocks").ok_or_else(|| Fail::Format(FormatError::new("sos_multi: missing required 'blocks'")))?.arr();
+            for b in blocks {
                 symbolic(m_sos(b))?;
             }
             Ok(true)
@@ -1940,7 +1973,9 @@ fn check_lowered(c: &J) -> R<bool> {
 /// claim). Shared with the `granum_check` binary. Ok(true) = PASS, Ok(false) =
 /// PARTIAL, Err(Unsupported) = SKIP, any other Err = FAIL.
 pub fn judge_entry(e: &J) -> R<bool> {
-    common::v02_envelope(e).map_err(|m| Fail::Format(FormatError::new(m))).and_then(|()| check(e.get("check").unwrap()))
+    common::v02_envelope(e).map_err(|m| Fail::Format(FormatError::new(m)))?;
+    let c = e.get("check").ok_or_else(|| Fail::Format(FormatError::new("entry: missing required 'check'")))?;
+    check(c)
 }
 
 /// Judge one `format_tests` item exactly as `shared_suite` does. Shared with
@@ -1948,10 +1983,17 @@ pub fn judge_entry(e: &J) -> R<bool> {
 pub fn judge_format_test(e: &J) -> R<bool> {
     match e.get("entry") {
         // v0.2 format tests may carry a whole entry (envelope rules)
-        Some(en) => common::v02_envelope(en).map_err(|m| Fail::Format(FormatError::new(m))).and_then(|()| check(en.get("check").unwrap())),
-        None => common::source_objects(if spec_v02_shapes() { e.get("source") } else { None })
-            .map_err(|m| Fail::Format(FormatError::new(m)))
-            .and_then(|()| check(e.get("check").unwrap())),
+        Some(en) => {
+            common::v02_envelope(en).map_err(|m| Fail::Format(FormatError::new(m)))?;
+            let c = en.get("check").ok_or_else(|| Fail::Format(FormatError::new("entry: missing required 'check'")))?;
+            check(c)
+        }
+        None => {
+            common::source_objects(if spec_v02_shapes() { e.get("source") } else { None })
+                .map_err(|m| Fail::Format(FormatError::new(m)))?;
+            let c = e.get("check").ok_or_else(|| Fail::Format(FormatError::new("format_test: missing required 'check'")))?;
+            check(c)
+        }
     }
 }
 

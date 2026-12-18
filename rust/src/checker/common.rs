@@ -720,6 +720,7 @@ pub fn closed_objects(c: &J) -> Result<(), String> {
             "types",
             "defs",
             "nonzero",
+            "certificate",
             "inverse_witness",
             "decimal",
             "tags",

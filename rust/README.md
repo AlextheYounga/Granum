@@ -7,10 +7,10 @@
 - Functions are total. They fail with a `KernelError` carrying one of the 23 `ErrorCode`s; `CertificateInvalid` also carries one of 16 detail tags. Suite-format problems are reported separately as a `FormatError`.
 
 Layout:
-- `src/kernel/` (trusted): scalar, grain, finset, multiset, relation, order (Perm, Order, StrictOrder, Order2D, conv_pair), fp, measure, process, estimate, error.
-- `src/library/`: rat, zmod (Z/n with inverse witnesses), chromo, poly, mpoly (identity / sos / grid checkers and nonzero derivations), orders, growth (sequential growth of causal sets).
+- `src/kernel/` (trusted): bigint (1024-bit finite exact integer), scalar, grain, finset, multiset, relation, order (Perm, Order, StrictOrder, Order2D, conv_pair), fp, measure, process, estimate, error.
+- `src/library/`: rat, zmod (Z/n with inverse witnesses), chromo, poly, mpoly (identity / sos / grid checkers and nonzero derivations), primes, orders, estreg, estcmp, growth (sequential growth of causal sets).
 - `src/format.rs`: `FormatError`.
-- `tests/suite.rs` and `tests/causal.rs`: independent runners for `tests/wildberger_suite.json` and `tests/causal_sets/causal_set_suite.json`. They use only this crate's code, not the Python checkers.
+- `src/checker/`: unified JSON claim checker (`algebra`, `causal`, `common`, and semantic router) shared by `granum_check` and the conformance test harnesses (`tests/suite.rs`, `tests/causal.rs`).
 - `schema_v0.1.1.json`: the v0.1.1 closed objects, as a JSON Schema (hand-written).
 
 ```sh
@@ -25,4 +25,4 @@ Environment variables: `GRANUM_SPEC=0.1` switches to v0.1 rules; `GRANUM_SPEC=0.
 
 ## granum_check (one claim, one line of JSON)
 
-`cargo build --release` also builds `target/release/granum_check`. It judges a single suite entry, read from stdin or from `argv[1]`, with v0.2 semantics, using the harness's own code path. It prints one line: `{"verdict":"pass|reject|undetermined|skip|format_error","tag":…,"path":…,"reason":…,"matches_expected":…,"kernel":"granum v0.2"}`. Exit codes: 0 judged, 2 format error, 3 skip. See `USAGE_granum_check.md` for the full format and examples.
+`cargo build --release` also builds `target/release/granum_check`. It judges a single suite entry, read from stdin or from `argv[1]`, with v0.2 semantics, using the harness's own code path. It prints one line: `{"verdict":"pass|reject|undetermined|skip|format_error|internal_error","tag":…,"path":…,"reason":…,"matches_expected":…,"kernel":"granum v0.2"}`. Exit codes: 0 judged, 2 format error, 3 skip, 4 internal error. See `USAGE_granum_check.md` for the full format and examples.

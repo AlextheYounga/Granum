@@ -328,23 +328,26 @@ fn has_causal_structure(j: &J) -> bool {
 
 fn has_causal_call(s: &str) -> bool {
     let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        if b.is_ascii_alphabetic() || b == b'_' {
             let st = i;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                i += 1;
+            while bytes
+                .get(i)
+                .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+            {
+                i = i.saturating_add(1);
             }
-            let name = &s[st..i];
+            let name = s.get(st..i).unwrap_or("");
             let mut j = i;
-            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                j += 1;
+            while bytes.get(j).is_some_and(u8::is_ascii_whitespace) {
+                j = j.saturating_add(1);
             }
-            if j < bytes.len() && bytes[j] == b'(' && CAUSAL_FNS.contains(&name) {
+            if bytes.get(j) == Some(&b'(') && CAUSAL_FNS.contains(&name) {
                 return true;
             }
         } else {
-            i += 1;
+            i = i.saturating_add(1);
         }
     }
     false

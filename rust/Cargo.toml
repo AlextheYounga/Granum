@@ -10,8 +10,8 @@ publish = false
 [[bin]]
 name = "granum_check"
 path = "src/bin/granum_check.rs"
-# The bin compiles the conformance runners in tests/ as modules; their #[test]
-# functions already run in the `suite` / `causal` test targets.
+# The bin delegates directly to `granum_kernel::checker`; conformance suites
+# run in the `suite` / `causal` integration test targets.
 test = false
 
 [dependencies]

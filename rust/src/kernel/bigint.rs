@@ -19,7 +19,9 @@ use crate::kernel::error::{err, overflow, ErrorCode, KResult};
 pub const MAX_LIMBS: usize = 16;
 
 /// Maximum magnitude bit-width representable by a [`BigInt`] (`1024` bits).
-pub const MAX_BITS: usize = MAX_LIMBS * 64;
+pub const MAX_BITS: usize = MAX_LIMBS.saturating_mul(64);
+
+const LOW_MASK: u128 = 0xFFFF_FFFF_FFFF_FFFF;
 
 /// A finite signed integer up to [`MAX_BITS`] bits in magnitude.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,20 +31,49 @@ pub struct BigInt {
     limbs: [u64; MAX_LIMBS],
 }
 
+/// Safe limb read returning `0` when out of bounds.
+#[inline]
+fn limb_at(limbs: &[u64], i: usize) -> u64 {
+    limbs.get(i).copied().unwrap_or(0)
+}
+
+/// Safe limb write (no-op when out of bounds).
+#[inline]
+fn set_limb(limbs: &mut [u64; MAX_LIMBS], i: usize, val: u64) {
+    if let Some(slot) = limbs.get_mut(i) {
+        *slot = val;
+    }
+}
+
+/// Extract the low 64 bits of a `u128` without narrowing `as` casts.
+#[inline]
+fn low_u64(x: u128) -> u64 {
+    u64::try_from(x & LOW_MASK).unwrap_or(0)
+}
+
+/// Extract the high 64 bits of a `u128` without narrowing `as` casts.
+#[inline]
+fn high_u64(x: u128) -> u64 {
+    u64::try_from(x.wrapping_shr(64)).unwrap_or(0)
+}
+
+/// Effective limb count (stripping leading zero limbs).
+fn effective_len(limbs: &[u64], max_len: usize) -> usize {
+    let mut n = max_len.min(limbs.len());
+    while n > 0 && limb_at(limbs, n.saturating_sub(1)) == 0 {
+        n = n.saturating_sub(1);
+    }
+    n
+}
+
 /// Compare two unsigned limb slices (arbitrary length, ignoring leading zeros).
 fn cmp_mag_slice(a: &[u64], b: &[u64]) -> Ordering {
-    let mut al = a.len();
-    while al > 0 && a[al - 1] == 0 {
-        al -= 1;
-    }
-    let mut bl = b.len();
-    while bl > 0 && b[bl - 1] == 0 {
-        bl -= 1;
-    }
+    let al = effective_len(a, a.len());
+    let bl = effective_len(b, b.len());
     match al.cmp(&bl) {
         Ordering::Equal => {
             for i in (0..al).rev() {
-                match a[i].cmp(&b[i]) {
+                match limb_at(a, i).cmp(&limb_at(b, i)) {
                     Ordering::Equal => continue,
                     o => return o,
                 }
@@ -55,13 +86,10 @@ fn cmp_mag_slice(a: &[u64], b: &[u64]) -> Ordering {
 
 /// Canonicalize a limb buffer into a [`BigInt`].
 fn from_parts(neg: bool, limbs: [u64; MAX_LIMBS]) -> BigInt {
-    let mut len = MAX_LIMBS;
-    while len > 0 && limbs[len - 1] == 0 {
-        len -= 1;
-    }
+    let len = effective_len(&limbs, MAX_LIMBS);
     BigInt {
         neg: if len == 0 { false } else { neg },
-        len: len as u8,
+        len: u8::try_from(len).unwrap_or(0),
         limbs,
     }
 }
@@ -69,18 +97,20 @@ fn from_parts(neg: bool, limbs: [u64; MAX_LIMBS]) -> BigInt {
 /// Add magnitudes `a + b`, returning `Overflow` if the sum exceeds `MAX_LIMBS`.
 fn add_mag(a: &BigInt, b: &BigInt) -> KResult<[u64; MAX_LIMBS]> {
     let mut out = [0u64; MAX_LIMBS];
-    let n = (a.len as usize).max(b.len as usize);
+    let n = usize::from(a.len).max(usize::from(b.len));
     let mut carry = 0u128;
     for i in 0..n {
-        let sum = (a.limbs[i] as u128) + (b.limbs[i] as u128) + carry;
-        out[i] = sum as u64;
-        carry = sum >> 64;
+        let sum = u128::from(limb_at(&a.limbs, i))
+            .saturating_add(u128::from(limb_at(&b.limbs, i)))
+            .saturating_add(carry);
+        set_limb(&mut out, i, low_u64(sum));
+        carry = sum.wrapping_shr(64);
     }
     if carry != 0 {
         if n >= MAX_LIMBS {
             return Err(overflow("bigint add"));
         }
-        out[n] = carry as u64;
+        set_limb(&mut out, n, low_u64(carry));
     }
     Ok(out)
 }
@@ -88,16 +118,18 @@ fn add_mag(a: &BigInt, b: &BigInt) -> KResult<[u64; MAX_LIMBS]> {
 /// Subtract magnitudes `a - b`, requiring `|a| >= |b|`.
 fn sub_mag(a: &BigInt, b: &BigInt) -> [u64; MAX_LIMBS] {
     let mut out = [0u64; MAX_LIMBS];
-    let n = a.len as usize;
+    let n = usize::from(a.len);
     let mut borrow = 0u128;
+    let base = 1u128.wrapping_shl(64);
     for i in 0..n {
-        let ai = a.limbs[i] as u128;
-        let bi = (b.limbs[i] as u128) + borrow;
+        let ai = u128::from(limb_at(&a.limbs, i));
+        let bi = u128::from(limb_at(&b.limbs, i)).saturating_add(borrow);
         if ai >= bi {
-            out[i] = (ai - bi) as u64;
+            set_limb(&mut out, i, low_u64(ai.saturating_sub(bi)));
             borrow = 0;
         } else {
-            out[i] = ((1u128 << 64) + ai - bi) as u64;
+            let diff = base.saturating_add(ai).saturating_sub(bi);
+            set_limb(&mut out, i, low_u64(diff));
             borrow = 1;
         }
     }
@@ -109,23 +141,28 @@ fn bit_len_limbs(limbs: &[u64], len: usize) -> usize {
     if len == 0 {
         return 0;
     }
-    let top = limbs[len - 1];
-    (len - 1) * 64 + (64 - top.leading_zeros() as usize)
+    let top = limb_at(limbs, len.saturating_sub(1));
+    let lz = usize::try_from(top.leading_zeros()).unwrap_or(64);
+    len.saturating_sub(1)
+        .saturating_mul(64)
+        .saturating_add(64usize.saturating_sub(lz))
 }
 
 /// Unsigned long division `num / den` returning `(quotient, remainder)`.
 /// Caller guarantees `den` is nonzero.
 fn div_rem_mag(num: &BigInt, den: &BigInt) -> ([u64; MAX_LIMBS], [u64; MAX_LIMBS]) {
-    let nlen = num.len as usize;
-    let dlen = den.len as usize;
+    let nlen = usize::from(num.len);
+    let dlen = usize::from(den.len);
     if nlen == 0 {
         return ([0u64; MAX_LIMBS], [0u64; MAX_LIMBS]);
     }
-    match cmp_mag_slice(&num.limbs[..nlen], &den.limbs[..dlen]) {
+    let num_slice = num.limbs.get(..nlen).unwrap_or(&[]);
+    let den_slice = den.limbs.get(..dlen).unwrap_or(&[]);
+    match cmp_mag_slice(num_slice, den_slice) {
         Ordering::Less => return ([0u64; MAX_LIMBS], num.limbs),
         Ordering::Equal => {
             let mut q = [0u64; MAX_LIMBS];
-            q[0] = 1;
+            set_limb(&mut q, 0, 1);
             return (q, [0u64; MAX_LIMBS]);
         }
         Ordering::Greater => {}
@@ -133,16 +170,17 @@ fn div_rem_mag(num: &BigInt, den: &BigInt) -> ([u64; MAX_LIMBS], [u64; MAX_LIMBS
 
     // Fast path: single-limb divisor.
     if dlen == 1 {
-        let d = den.limbs[0] as u128;
+        let d = u128::from(limb_at(&den.limbs, 0));
         let mut q = [0u64; MAX_LIMBS];
         let mut rem = 0u128;
         for i in (0..nlen).rev() {
-            let cur = (rem << 64) | (num.limbs[i] as u128);
-            q[i] = (cur / d) as u64;
-            rem = cur % d;
+            let cur = rem.wrapping_shl(64) | u128::from(limb_at(&num.limbs, i));
+            let qi = cur.checked_div(d).unwrap_or(0);
+            rem = cur.checked_rem(d).unwrap_or(0);
+            set_limb(&mut q, i, low_u64(qi));
         }
         let mut r = [0u64; MAX_LIMBS];
-        r[0] = rem as u64;
+        set_limb(&mut r, 0, low_u64(rem));
         return (q, r);
     }
 
@@ -151,41 +189,44 @@ fn div_rem_mag(num: &BigInt, den: &BigInt) -> ([u64; MAX_LIMBS], [u64; MAX_LIMBS
     let mut r = [0u64; MAX_LIMBS];
     let mut r_len = 0usize;
     let nbits = bit_len_limbs(&num.limbs, nlen);
+    let base = 1u128.wrapping_shl(64);
 
     for bit in (0..nbits).rev() {
-        // r <<= 1
-        let mut carry = (num.limbs[bit / 64] >> (bit % 64)) & 1;
-        let lim = (r_len + 1).min(MAX_LIMBS);
+        let word = bit.checked_div(64).unwrap_or(0);
+        let shift = u32::try_from(bit.checked_rem(64).unwrap_or(0)).unwrap_or(0);
+        let mut carry = limb_at(&num.limbs, word).wrapping_shr(shift) & 1;
+        let lim = r_len.saturating_add(1).min(MAX_LIMBS);
         for slot in r.iter_mut().take(lim) {
-            let next_carry = *slot >> 63;
-            *slot = (*slot << 1) | carry;
+            let next_carry = slot.wrapping_shr(63);
+            *slot = slot.wrapping_shl(1) | carry;
             carry = next_carry;
         }
-        if r_len < MAX_LIMBS && r[r_len] != 0 {
-            r_len += 1;
+        if r_len < MAX_LIMBS && limb_at(&r, r_len) != 0 {
+            r_len = r_len.saturating_add(1);
         }
-        while r_len > 0 && r[r_len - 1] == 0 {
-            r_len -= 1;
-        }
+        r_len = effective_len(&r, r_len);
 
         // If r >= den, r -= den and set q[bit] = 1.
-        if cmp_mag_slice(&r[..r_len], &den.limbs[..dlen]) != Ordering::Less {
+        let r_slice = r.get(..r_len).unwrap_or(&[]);
+        if cmp_mag_slice(r_slice, den_slice) != Ordering::Less {
             let mut borrow = 0u128;
             for i in 0..r_len {
-                let ri = r[i] as u128;
-                let di = (if i < dlen { den.limbs[i] as u128 } else { 0 }) + borrow;
+                let ri = u128::from(limb_at(&r, i));
+                let di_limb = if i < dlen { limb_at(&den.limbs, i) } else { 0 };
+                let di = u128::from(di_limb).saturating_add(borrow);
                 if ri >= di {
-                    r[i] = (ri - di) as u64;
+                    set_limb(&mut r, i, low_u64(ri.saturating_sub(di)));
                     borrow = 0;
                 } else {
-                    r[i] = ((1u128 << 64) + ri - di) as u64;
+                    let diff = base.saturating_add(ri).saturating_sub(di);
+                    set_limb(&mut r, i, low_u64(diff));
                     borrow = 1;
                 }
             }
-            while r_len > 0 && r[r_len - 1] == 0 {
-                r_len -= 1;
+            r_len = effective_len(&r, r_len);
+            if let Some(slot) = q.get_mut(word) {
+                *slot |= 1u64.wrapping_shl(shift);
             }
-            q[bit / 64] |= 1u64 << (bit % 64);
         }
     }
 
@@ -197,10 +238,10 @@ impl BigInt {
     pub const ZERO: BigInt = BigInt { neg: false, len: 0, limbs: [0u64; MAX_LIMBS] };
 
     /// One.
-    pub const ONE: BigInt = {
-        let mut limbs = [0u64; MAX_LIMBS];
-        limbs[0] = 1;
-        BigInt { neg: false, len: 1, limbs }
+    pub const ONE: BigInt = BigInt {
+        neg: false,
+        len: 1,
+        limbs: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     };
 
     /// Construct from an unsigned `u128`.
@@ -208,15 +249,13 @@ impl BigInt {
         if n == 0 {
             return BigInt::ZERO;
         }
-        let lo = n as u64;
-        let hi = (n >> 64) as u64;
-        let mut limbs = [0u64; MAX_LIMBS];
-        limbs[0] = lo;
-        limbs[1] = hi;
+        let [b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15] = n.to_le_bytes();
+        let lo = u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7]);
+        let hi = u64::from_le_bytes([b8, b9, b10, b11, b12, b13, b14, b15]);
         BigInt {
             neg: false,
             len: if hi != 0 { 2 } else { 1 },
-            limbs,
+            limbs: [lo, hi, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         }
     }
 
@@ -228,6 +267,29 @@ impl BigInt {
         let mut b = BigInt::from_u128(n.unsigned_abs());
         b.neg = n < 0;
         b
+    }
+
+    /// Largest signed value of width `w`: `2^(w - 1) - 1`, for `1 <= w <= MAX_BITS`.
+    pub fn signed_limit(w: u32) -> KResult<BigInt> {
+        if w == 0 {
+            return err(ErrorCode::WidthMismatch, "width must be >= 1");
+        }
+        let max_w = u32::try_from(MAX_BITS).unwrap_or(1024);
+        if w > max_w {
+            return Err(overflow("bigint signed_limit"));
+        }
+        let bits = usize::try_from(w.saturating_sub(1)).unwrap_or(0);
+        let full = bits.checked_div(64).unwrap_or(0);
+        let rem = u32::try_from(bits.checked_rem(64).unwrap_or(0)).unwrap_or(0);
+        let mut limbs = [0u64; MAX_LIMBS];
+        for i in 0..full {
+            set_limb(&mut limbs, i, u64::MAX);
+        }
+        if rem > 0 {
+            let mask = u64::MAX.wrapping_shr(64u32.saturating_sub(rem));
+            set_limb(&mut limbs, full, mask);
+        }
+        Ok(from_parts(false, limbs))
     }
 
     /// Parse a signed base-10 integer string (no whitespace or decimals).
@@ -246,7 +308,7 @@ impl BigInt {
         let ten = BigInt::from_u128(10);
         for b in digits.bytes() {
             acc = acc.checked_mul(ten)?;
-            let d = BigInt::from_u128((b - b'0') as u128);
+            let d = BigInt::from_u128(u128::from(b.saturating_sub(b'0')));
             acc = acc.checked_add(d)?;
         }
         Ok(if neg { acc.neg() } else { acc })
@@ -257,7 +319,8 @@ impl BigInt {
         if self.neg || self.len > 2 {
             return None;
         }
-        let v = (self.limbs[0] as u128) | ((self.limbs[1] as u128) << 64);
+        let [lo, hi, ..] = self.limbs;
+        let v = (lo as u128) | ((hi as u128).wrapping_shl(64));
         Some(v)
     }
 
@@ -266,17 +329,19 @@ impl BigInt {
         if self.len > 2 {
             return None;
         }
-        let mag = (self.limbs[0] as u128) | ((self.limbs[1] as u128) << 64);
+        let [lo, hi, ..] = self.limbs;
+        let mag = (lo as u128) | ((hi as u128).wrapping_shl(64));
+        let max_pos = i128::MAX.unsigned_abs();
         if !self.neg {
-            if mag <= i128::MAX as u128 {
-                Some(mag as i128)
+            if mag <= max_pos {
+                Some(i128::from_le_bytes(mag.to_le_bytes()))
             } else {
                 None
             }
         } else {
-            let min_mag = 1u128 << 127;
+            let min_mag = i128::MIN.unsigned_abs();
             if mag < min_mag {
-                Some(-(mag as i128))
+                Some(i128::from_le_bytes(mag.to_le_bytes()).wrapping_neg())
             } else if mag == min_mag {
                 Some(i128::MIN)
             } else {
@@ -292,7 +357,8 @@ impl BigInt {
 
     /// True iff `self == 1`.
     pub const fn is_one(self) -> bool {
-        !self.neg && self.len == 1 && self.limbs[0] == 1
+        let [lo, ..] = self.limbs;
+        !self.neg && self.len == 1 && lo == 1
     }
 
     /// True iff `self < 0`.
@@ -307,7 +373,7 @@ impl BigInt {
 
     /// Magnitude bit-width (`0` for `0`).
     pub fn bit_width(self) -> usize {
-        bit_len_limbs(&self.limbs, self.len as usize)
+        bit_len_limbs(&self.limbs, usize::from(self.len))
     }
 
     /// `-self` (total — sign-magnitude cannot overflow).
@@ -336,7 +402,9 @@ impl BigInt {
             let limbs = add_mag(&self, &rhs)?;
             Ok(from_parts(self.neg, limbs))
         } else {
-            match cmp_mag_slice(&self.limbs[..self.len as usize], &rhs.limbs[..rhs.len as usize]) {
+            let a_slice = self.limbs.get(..usize::from(self.len)).unwrap_or(&[]);
+            let b_slice = rhs.limbs.get(..usize::from(rhs.len)).unwrap_or(&[]);
+            match cmp_mag_slice(a_slice, b_slice) {
                 Ordering::Equal => Ok(BigInt::ZERO),
                 Ordering::Greater => Ok(from_parts(self.neg, sub_mag(&self, &rhs))),
                 Ordering::Less => Ok(from_parts(rhs.neg, sub_mag(&rhs, &self))),
@@ -354,15 +422,16 @@ impl BigInt {
         if self.is_zero() || rhs.is_zero() {
             return Ok(BigInt::ZERO);
         }
-        let al = self.len as usize;
-        let bl = rhs.len as usize;
+        let al = usize::from(self.len);
+        let bl = usize::from(rhs.len);
         let mut out = [0u64; MAX_LIMBS];
         for i in 0..al {
-            let ai = self.limbs[i] as u128;
+            let ai = u128::from(limb_at(&self.limbs, i));
             let mut carry = 0u128;
             for j in 0..bl {
-                let prod = ai * (rhs.limbs[j] as u128) + carry;
-                let k = i + j;
+                let bj = u128::from(limb_at(&rhs.limbs, j));
+                let prod = ai.saturating_mul(bj).saturating_add(carry);
+                let k = i.saturating_add(j);
                 if k >= MAX_LIMBS {
                     if prod != 0 {
                         return Err(overflow("bigint mul"));
@@ -370,19 +439,19 @@ impl BigInt {
                     carry = 0;
                     continue;
                 }
-                let sum = (out[k] as u128) + (prod & 0xFFFF_FFFF_FFFF_FFFF);
-                out[k] = sum as u64;
-                carry = (prod >> 64) + (sum >> 64);
+                let sum = u128::from(limb_at(&out, k)).saturating_add(prod & LOW_MASK);
+                set_limb(&mut out, k, low_u64(sum));
+                carry = u128::from(high_u64(prod)).saturating_add(u128::from(high_u64(sum)));
             }
-            let mut k = i + bl;
+            let mut k = i.saturating_add(bl);
             while carry != 0 {
                 if k >= MAX_LIMBS {
                     return Err(overflow("bigint mul"));
                 }
-                let sum = (out[k] as u128) + carry;
-                out[k] = sum as u64;
-                carry = sum >> 64;
-                k += 1;
+                let sum = u128::from(limb_at(&out, k)).saturating_add(carry);
+                set_limb(&mut out, k, low_u64(sum));
+                carry = sum.wrapping_shr(64);
+                k = k.saturating_add(1);
             }
         }
         Ok(from_parts(self.neg != rhs.neg, out))
@@ -435,11 +504,13 @@ impl BigInt {
 
 impl Ord for BigInt {
     fn cmp(&self, other: &Self) -> Ordering {
+        let a_slice = self.limbs.get(..usize::from(self.len)).unwrap_or(&[]);
+        let b_slice = other.limbs.get(..usize::from(other.len)).unwrap_or(&[]);
         match (self.is_neg(), other.is_neg()) {
             (true, false) => Ordering::Less,
             (false, true) => Ordering::Greater,
-            (false, false) => cmp_mag_slice(&self.limbs[..self.len as usize], &other.limbs[..other.len as usize]),
-            (true, true) => cmp_mag_slice(&other.limbs[..other.len as usize], &self.limbs[..self.len as usize]),
+            (false, false) => cmp_mag_slice(a_slice, b_slice),
+            (true, true) => cmp_mag_slice(b_slice, a_slice),
         }
     }
 }
@@ -471,16 +542,16 @@ impl fmt::Display for BigInt {
         // Chunk by 10^18 using single-limb division.
         const CHUNK: u64 = 1_000_000_000_000_000_000;
         let mut cur = self.abs();
-        let divisor = BigInt::from_u128(CHUNK as u128);
+        let divisor = BigInt::from_u128(u128::from(CHUNK));
         let mut parts = Vec::new();
         while !cur.is_zero() {
             let (ql, rl) = div_rem_mag(&cur, &divisor);
-            parts.push(rl[0]);
+            parts.push(limb_at(&rl, 0));
             cur = from_parts(false, ql);
         }
-        if let Some(&top) = parts.last() {
+        if let Some((&top, rest)) = parts.split_last() {
             write!(f, "{top}")?;
-            for &p in parts[..parts.len() - 1].iter().rev() {
+            for &p in rest.iter().rev() {
                 write!(f, "{p:018}")?;
             }
         }
@@ -489,6 +560,7 @@ impl fmt::Display for BigInt {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -533,5 +605,14 @@ mod tests {
         }
         assert_eq!(x.bit_width(), 1024);
         assert_eq!(x.checked_mul(two).unwrap_err().code, ErrorCode::Overflow);
+    }
+
+    #[test]
+    fn signed_limit_matches_128_and_512_bits() {
+        assert_eq!(BigInt::signed_limit(128).unwrap(), BigInt::from_i128(i128::MAX));
+        assert_eq!(BigInt::signed_limit(1).unwrap(), BigInt::ZERO);
+        let lim512 = BigInt::signed_limit(512).unwrap();
+        assert_eq!(lim512.bit_width(), 511);
+        assert_eq!(BigInt::signed_limit(1025).unwrap_err().code, ErrorCode::Overflow);
     }
 }

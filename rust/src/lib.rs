@@ -71,6 +71,11 @@ mod source_scan {
         ("library/poly.rs", include_str!("library/poly.rs")),
         ("library/primes.rs", include_str!("library/primes.rs")),
         ("library/rat.rs", include_str!("library/rat.rs")),
+        ("format.rs", include_str!("format.rs")),
+        ("checker/mod.rs", include_str!("checker/mod.rs")),
+        ("checker/common.rs", include_str!("checker/common.rs")),
+        ("checker/algebra.rs", include_str!("checker/algebra.rs")),
+        ("checker/causal.rs", include_str!("checker/causal.rs")),
     ];
 
     #[test]
@@ -91,7 +96,8 @@ mod source_scan {
     fn source_list_is_complete() {
         // Guard against adding a module without scanning it.
         let n = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/kernel")).map(|d| d.count()).unwrap_or(0)
-            + std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/library")).map(|d| d.count()).unwrap_or(0);
-        assert_eq!(n + 1, SOURCES.len());
+            + std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/library")).map(|d| d.count()).unwrap_or(0)
+            + std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/checker")).map(|d| d.count()).unwrap_or(0);
+        assert_eq!(n + 2, SOURCES.len());
     }
 }

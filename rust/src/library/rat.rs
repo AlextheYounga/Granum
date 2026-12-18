@@ -172,11 +172,11 @@ impl Rat {
 
     /// `frac(a)`: promote a dimensionless kernel integer (grain must be `1`, kind must be `None`).
     pub fn frac(a: &Z) -> KResult<Rat> {
-        if !a.grain().is_one() {
-            return err(ErrorCode::GrainMismatch, format!("frac of grain {}: Rat is dimensionless", a.grain()));
-        }
         if a.kind() != crate::Kind::None {
             return err(ErrorCode::KindMismatch, format!("frac of kind {:?}: Rat requires Kind::None", a.kind()));
+        }
+        if !a.grain().is_one() {
+            return err(ErrorCode::GrainMismatch, format!("frac of grain {}: Rat is dimensionless", a.grain()));
         }
         Ok(Rat::from_int(a.value()))
     }

@@ -237,3 +237,48 @@ fn construct_detail_path_compare() {
     assert!(detail_matches("construct.to_strict.arg: x", &km).is_err());
     assert!(error_path(&km).is_none());
 }
+
+
+#[test]
+fn round4_regressions_liveness_schema_float_format_and_rat_frac() {
+    use granum_kernel::checker::judge_claim_text;
+    use granum_kernel::kernel::measure::axis;
+    use granum_kernel::{ErrorCode, Grain, Rat, Z};
+
+    // 1. Rat::frac checks kind before grain (§4.2).
+    let z = axis(0, &[Z::new(0, 16, Grain::unit("px")).unwrap()], &[Z::new(5, 16, Grain::unit("px")).unwrap()]).unwrap();
+    let e = Rat::frac(&z).unwrap_err();
+    assert_eq!(e.code, ErrorCode::KindMismatch);
+
+    // 2. Missing required JSON keys return format_error (exit 2), not internal_error (exit 4).
+    let o1 = judge_claim_text(r#"{"id":"X","kind":"exact"}"#, None);
+    assert_eq!(o1.verdict, "format_error", "got {o1:?}");
+    assert_eq!(o1.exit_code(), 2);
+
+    let o2 = judge_claim_text(r#"{"id":"X","kind":"identity","check":{"method":"identity","vars":["x"]}}"#, None);
+    assert_eq!(o2.verdict, "format_error", "got {o2:?}");
+    assert_eq!(o2.exit_code(), 2);
+
+    // 3. v0.2 compute allows "certificate" key (matching envelope_and_algebra.schema.json).
+    let o3 = judge_claim_text(
+        r#"{"id":"C-CERT","kind":"exact","check":{"method":"compute","inputs":{"a":6},"let":[["b","a/2"]],"expect":{"b":3},"certificate":{"factorization":[{"of":"a","factors":["2","3"],"c":1}]}}}"#,
+        None,
+    );
+    assert_eq!(o3.verdict, "pass", "got {o3:?}");
+
+    // 4. v0.2 compute let decimal literal yields FloatLiteral (not plain Mismatch).
+    let o4 = judge_claim_text(
+        r#"{"id":"C-FLT","kind":"exact","check":{"method":"compute","let":[["x","0.5"]],"expect":{"x":0}}}"#,
+        None,
+    );
+    assert_eq!(o4.verdict, "reject", "got {o4:?}");
+    assert_eq!(o4.tag.as_deref(), Some("FloatLiteral"));
+
+    // 5. proc_live with inputs: "all" must NOT vacuously pass on a deadlocked state (zero admissible inputs).
+    let o5 = judge_claim_text(
+        r#"{"id":"P-DEAD","kind":"exact","check":{"method":"process","state":["s"],"input":["u"],"pre_zero":["u - 99"],"step":{"s":"s + u"},"input_set":{"ranges":{"u":[0,1]}},"live":{"within":2,"inputs":"all","starts":{"ranges":{"s":[0,0]}},"zero":["s - 1"]}}}"#,
+        None,
+    );
+    assert_eq!(o5.verdict, "reject", "got {o5:?}");
+    assert_eq!(o5.tag.as_deref(), Some("LivenessFails"));
+}

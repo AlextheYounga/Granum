@@ -733,8 +733,12 @@ impl Ctx {
 fn jrat(j: &J) -> Option<Rat> {
     match j {
         J::Num(s) | J::Str(s) => match s.split_once('/') {
-            Some((a, b)) => Rat::ratio(a.trim().parse().ok()?, b.trim().parse().ok()?).ok(),
-            None => Some(Rat::from_int(s.trim().parse().ok()?)),
+            Some((a, b)) => {
+                let num = crate::BigInt::from_decimal(a.trim()).ok()?;
+                let den = crate::BigInt::from_decimal(b.trim()).ok()?;
+                Rat::ratio_big(num, den).ok()
+            }
+            None => crate::BigInt::from_decimal(s.trim()).ok().map(Rat::from_bigint),
         },
         _ => None,
     }
@@ -963,13 +967,30 @@ fn m_identity(c: &J) -> R<()> {
     for (i, v) in c.get("vars").map(J::arr).unwrap_or(&[]).iter().enumerate() {
         cx.env.insert(v.str().to_string(), CV::Sym(RatFn::poly(Poly::var(&(), i)?)?));
     }
+    let mut deferred_nz: Vec<&str> = Vec::new();
     for h in c.get("nonzero").map(J::arr).unwrap_or(&[]) {
-        if let CV::Sym(rf) = cx.eval_str(h.str())? {
-            cx.sym_nonzero.push(rf.num().clone());
+        match cx.eval_str(h.str()) {
+            Ok(v) => {
+                let rf = sym_of(&v)?;
+                if rf.num().is_zero_poly() {
+                    return Err(Fail::K(KernelError::new(ErrorCode::DivisionByZero, format!("nonzero hypothesis {} is identically zero", h.str()))));
+                }
+                cx.sym_nonzero.push(rf.num().clone());
+            }
+            Err(Fail::M(_)) => deferred_nz.push(h.str()),
+            Err(e) => return Err(e),
         }
     }
     run_lets(&mut cx, c)?;
-    for cl in c.get("claims").map(J::arr).unwrap_or(&[]) {
+    for hs in deferred_nz {
+        let rf = sym_of(&cx.eval_str(hs)?)?;
+        if rf.num().is_zero_poly() {
+            return Err(Fail::K(KernelError::new(ErrorCode::DivisionByZero, format!("nonzero hypothesis {hs} is identically zero"))));
+        }
+        cx.sym_nonzero.push(rf.num().clone());
+    }
+    let claims = c.get("claims").ok_or_else(|| Fail::F(crate::FormatError::new("identity: missing required 'claims'")))?.arr();
+    for cl in claims {
         let (l, r) = (sym_of(&cx.eval_str(cl.arr()[0].str())?)?, sym_of(&cx.eval_str(cl.arr()[1].str())?)?);
         mpoly::identity(&l, &r)?;
     }
@@ -1586,8 +1607,9 @@ pub fn check(c: &J) -> R<()> {
             Ok(())
         }
         "reject" => {
-            let want = c.get("expect_error").unwrap().str();
-            let r = check(c.get("inner").unwrap());
+            let want = c.get("expect_error").ok_or_else(|| Fail::F(crate::FormatError::new("reject: missing required 'expect_error'")))?.str();
+            let inner = c.get("inner").ok_or_else(|| Fail::F(crate::FormatError::new("reject: missing required 'inner'")))?;
+            let r = check(inner);
             if let Some(ce) = c.get("expect_counterexample") {
                 match &r {
                     Err(Fail::KS(_, st)) if state_matches(st, ce) => {}
@@ -1627,13 +1649,16 @@ pub fn check(c: &J) -> R<()> {
 /// Judge one suite entry exactly as `causal_set_suite` does (envelope, then
 /// the claim). Shared with the `granum_check` binary. Ok = PASS, Err = FAIL.
 pub fn judge_entry(e: &J) -> R<()> {
-    common::v02_envelope(e).map_err(|m| Fail::F(crate::FormatError::new(m))).and_then(|()| check(e.get("check").unwrap()))
+    common::v02_envelope(e).map_err(|m| Fail::F(crate::FormatError::new(m)))?;
+    let c = e.get("check").ok_or_else(|| Fail::F(crate::FormatError::new("entry: missing required 'check'")))?;
+    check(c)
 }
 
 /// Judge one `format_tests` item exactly as `causal_set_suite` does. Shared
 /// with the `granum_check` binary.
 pub fn judge_format_test(e: &J) -> R<()> {
-    check(e.get("check").unwrap())
+    let c = e.get("check").ok_or_else(|| Fail::F(crate::FormatError::new("format_test: missing required 'check'")))?;
+    check(c)
 }
 
 pub fn run_causal_set_suite() {
