@@ -116,8 +116,16 @@ impl<F: ExactField> Poly<F> {
         Ok(())
     }
 
+    fn same_ctx(&self, o: &Self) -> KResult<()> {
+        if self.ctx != o.ctx {
+            return err(ErrorCode::WidthMismatch, "polynomials over different fields");
+        }
+        Ok(())
+    }
+
     /// `a + b`.
     pub fn add(&self, o: &Self) -> KResult<Self> {
+        self.same_ctx(o)?;
         let mut r = self.clone();
         for (m, c) in &o.terms {
             r.add_term(m.clone(), c.clone())?;
@@ -136,11 +144,13 @@ impl<F: ExactField> Poly<F> {
 
     /// `a − b`.
     pub fn sub(&self, o: &Self) -> KResult<Self> {
+        self.same_ctx(o)?;
         self.add(&o.neg()?)
     }
 
     /// `a × b`.
     pub fn mul(&self, o: &Self) -> KResult<Self> {
+        self.same_ctx(o)?;
         let mut r = Poly::zero(&self.ctx);
         for (m1, c1) in &self.terms {
             for (m2, c2) in &o.terms {
@@ -158,6 +168,7 @@ impl<F: ExactField> Poly<F> {
     /// Exact quotient `self / d` if `d` divides `self` (lex leading-term division),
     /// `None` otherwise. `d` must be nonzero (else `None`).
     pub fn exact_div(&self, d: &Self) -> KResult<Option<Self>> {
+        self.same_ctx(d)?;
         let Some((dm, dc)) = d.terms.iter().next_back() else { return Ok(None) };
         let dc_nz = nz(dc.clone())?;
         let mut rem = self.clone();
@@ -402,18 +413,24 @@ pub fn nz_derive<F: ExactField>(e: &Poly<F>, dom: NzDomain, hyps: &[Poly<F>], ce
             known.extend(c.factors.iter().cloned());
         }
     }
+    let const_unit = |c: F| -> bool {
+        match dom {
+            NzDomain::ZMod(m) => c.is_unit_mod(m),
+            _ => !c.is_zero(),
+        }
+    };
     let mut cur = e.clone();
     // Each pass divides out one known nonzero factor, so degree strictly drops
     // (or we stop): at most `terms·degree` passes; bounded by a fuel counter.
     let mut fuel: u32 = 4096;
     loop {
-        if cur.as_constant().is_some_and(|c| !c.is_zero()) {
+        if cur.as_constant().is_some_and(&const_unit) {
             return Ok(());
         }
-        // rule 2: cur is a constant multiple of a known nonzero value
+        // rule 2: cur is a unit-constant multiple of a known nonzero value
         for h in &known {
             if let Some(q) = cur.exact_div(h)? {
-                if q.as_constant().is_some_and(|c| !c.is_zero()) {
+                if q.as_constant().is_some_and(&const_unit) {
                     return Ok(());
                 }
             }
@@ -514,28 +531,46 @@ fn has_explicit_positive_constant<F: ExactField + Positive>(cert: &SosCert<F>) -
     }
 }
 
-/// `sos`: check `cert` proves `target ≥ 0`.
-/// Weights / multiplier problems are `CertificateInvalid[sos]`; a false
-/// certificate identity is `CertificateInvalid[ident]`.
+/// `sos`: check `cert` proves `target ≥ 0` under `declared_nonzero` and `declared_nonneg`.
+/// Weights / multiplier / undeclared constraint / undeclared pole problems are
+/// `CertificateInvalid[sos]`; a false certificate identity is `CertificateInvalid[ident]`.
 ///
-/// `declared_nonzero` are the claim's `nonzero` hypotheses; `uses_hypotheses`
-/// must be drawn from them, and when the multiplier has no explicit positive
-/// constant square, `uses_hypotheses` must derive `m ≠ 0` (either on `m`
-/// directly or on a positive-weight square in `multiplier_sos`).
+/// * Every entry of `cert.uses_hypotheses` must appear in `declared_nonzero`, and
+///   when the multiplier has no explicit positive constant square, `uses_hypotheses`
+///   must derive `m ≠ 0` (and justify `m`'s denominator).
+/// * Every constraint `g` in `cert.constraints` must appear in `declared_nonneg`.
+/// * Every rational denominator in `target`, `multiplier`, `multiplier_sos`,
+///   `squares`, and `constraints` must be derivable nonzero from `declared_nonzero`.
 pub fn sos_check<F: ExactField + Positive + fmt::Display>(
     target: &RatFn<F>,
     cert: &SosCert<F>,
     declared_nonzero: &[RatFn<F>],
+    declared_nonneg: &[RatFn<F>],
 ) -> KResult<()> {
     let ctx = target.ctx();
     let m = &cert.multiplier;
+    let declared_nz_polys: Vec<Poly<F>> = declared_nonzero.iter().map(|h| h.num().clone()).collect();
+    let check_den = |rf: &RatFn<F>, hyps: &[Poly<F>], what: &str| -> KResult<()> {
+        if rf.den().as_constant().is_some_and(|c| !c.is_zero()) {
+            return Ok(());
+        }
+        if nz_derive(rf.den(), NzDomain::Q, hyps, &[]).is_err() {
+            return cert_err(CertDetail::Sos, format!("{what} has undeclared rational denominator {}", rf.den()));
+        }
+        Ok(())
+    };
     for u in &cert.uses_hypotheses {
         if !declared_nonzero.iter().any(|h| h.eq_exact(u)) {
             return cert_err(CertDetail::Sos, format!("uses_hypotheses entry {u} is not a declared nonzero hypothesis"));
         }
     }
+    check_den(target, &declared_nz_polys, "target")?;
+    check_den(m, &declared_nz_polys, "multiplier")?;
     match &cert.multiplier_sos {
         Some(ms) => {
+            for (_, s) in &ms.terms {
+                check_den(s, &declared_nz_polys, "multiplier_sos term")?;
+            }
             if !m.eq_exact(&ms.value(&ctx)?) {
                 return cert_err(CertDetail::Sos, "multiplier is not the stated SOS");
             }
@@ -550,11 +585,12 @@ pub fn sos_check<F: ExactField + Positive + fmt::Display>(
             return cert_err(CertDetail::Sos, "multiplier has no explicit positive constant square: uses_hypotheses is required");
         }
         let used_polys: Vec<Poly<F>> = cert.uses_hypotheses.iter().map(|u| u.num().clone()).collect();
+        check_den(m, &used_polys, "multiplier")?;
         let m_derived = nz_derive(m.num(), NzDomain::Q, &used_polys, &[]).is_ok();
         let sq_derived = cert.multiplier_sos.as_ref().is_some_and(|ms| {
             ms.terms
                 .iter()
-                .any(|(c, s)| c.positive() && nz_derive(s.num(), NzDomain::Q, &used_polys, &[]).is_ok())
+                .any(|(c, s)| c.positive() && check_den(s, &used_polys, "multiplier_sos").is_ok() && nz_derive(s.num(), NzDomain::Q, &used_polys, &[]).is_ok())
         });
         if !m_derived && !sq_derived {
             return cert_err(CertDetail::Sos, "uses_hypotheses does not derive multiplier ≠ 0");
@@ -563,8 +599,18 @@ pub fn sos_check<F: ExactField + Positive + fmt::Display>(
     if m.is_zero() {
         return cert_err(CertDetail::Sos, "multiplier identically zero");
     }
+    for (_, s) in &cert.squares.terms {
+        check_den(s, &declared_nz_polys, "square term")?;
+    }
     let mut rhs = cert.squares.value(&ctx)?;
     for (g, s) in &cert.constraints {
+        if !declared_nonneg.iter().any(|h| h.eq_exact(g)) {
+            return cert_err(CertDetail::Sos, format!("constraint {g} is not a declared non-negative assumption"));
+        }
+        check_den(g, &declared_nz_polys, "constraint")?;
+        for (_, sq_t) in &s.terms {
+            check_den(sq_t, &declared_nz_polys, "constraint square term")?;
+        }
         rhs = rhs.add(&g.mul(&s.value(&ctx)?)?)?;
     }
     let r = residue(&m.mul(target)?, &rhs)?;
@@ -710,20 +756,20 @@ mod tests {
     #[test]
     fn sos_accepts_blue_spread() {
         let (s, cert) = blue_spread_cert(1, false);
-        sos_check(&s, &cert, &declared()).unwrap();
+        sos_check(&s, &cert, &declared(), &[]).unwrap();
     }
 
     #[test]
     fn sos_tag_on_bad_weight_or_multiplier() {
         let sos = ErrorCode::CertificateInvalid(CertDetail::Sos);
         let (s, cert) = blue_spread_cert(-1, false);
-        assert_eq!(sos_check(&s, &cert, &declared()).unwrap_err().code, sos);
+        assert_eq!(sos_check(&s, &cert, &declared(), &[]).unwrap_err().code, sos);
         let (s, mut cert) = blue_spread_cert(1, false);
         cert.multiplier_sos = None; // non-constant multiplier with no SOS form
-        assert_eq!(sos_check(&s, &cert, &declared()).unwrap_err().code, sos);
+        assert_eq!(sos_check(&s, &cert, &declared(), &[]).unwrap_err().code, sos);
         let (s, mut cert) = blue_spread_cert(1, false);
         cert.multiplier = cert.multiplier.add(&k(1)).unwrap(); // m ≠ stated SOS
-        assert_eq!(sos_check(&s, &cert, &declared()).unwrap_err().code, sos);
+        assert_eq!(sos_check(&s, &cert, &declared(), &[]).unwrap_err().code, sos);
         assert_eq!(sos.to_string(), "CertificateInvalid[sos]");
     }
 
@@ -733,11 +779,11 @@ mod tests {
         // m = Q_b(u)·Q_b(v) has no constant term: uses_hypotheses is required ...
         let (s, mut cert) = blue_spread_cert(1, false);
         cert.uses_hypotheses.clear();
-        assert_eq!(sos_check(&s, &cert, &declared()).unwrap_err().code, sos);
+        assert_eq!(sos_check(&s, &cert, &declared(), &[]).unwrap_err().code, sos);
         // ... and every entry must be a declared nonzero hypothesis.
         let (s, mut cert) = blue_spread_cert(1, false);
         cert.uses_hypotheses = vec![v(0)];
-        assert_eq!(sos_check(&s, &cert, &declared()).unwrap_err().code, sos);
+        assert_eq!(sos_check(&s, &cert, &declared(), &[]).unwrap_err().code, sos);
         // A multiplier with a positive constant term needs none: x² + 1 ≥ 0 via m = 1.
         let x = v(0);
         let cert = SosCert {
@@ -747,7 +793,7 @@ mod tests {
             constraints: vec![],
             uses_hypotheses: vec![],
         };
-        sos_check(&sq(&x).add(&k(1)).unwrap(), &cert, &[]).unwrap();
+        sos_check(&sq(&x).add(&k(1)).unwrap(), &cert, &[], &[]).unwrap();
     }
 
     #[test]
@@ -764,29 +810,33 @@ mod tests {
         // rule 6: h = x·y declared nonzero, certificate h = x · y multiplied out
         let h = p(x.mul(&y).unwrap());
         let cert = FactorCert { hyp: h.clone(), c: Rat::ONE, factors: vec![p(x.clone()), p(y.clone())] };
-        nz_derive(&p(x.clone()), NzDomain::Z, &[h.clone()], &[cert]).unwrap();
+        nz_derive(&p(x.clone()), NzDomain::Z, std::slice::from_ref(&h), &[cert]).unwrap();
         let bad = FactorCert { hyp: h.clone(), c: Rat::ONE, factors: vec![p(x.clone()), p(x.clone())] };
         // with a constant: 2·x·y declared, certificate c = 2, factors [x, y]
         let h2 = h.scale(&Rat::from_int(2)).unwrap();
         let c2 = FactorCert { hyp: h2.clone(), c: Rat::from_int(2), factors: vec![p(x.clone()), p(y.clone())] };
-        nz_derive(&p(y.clone()), NzDomain::Q, &[h2.clone()], &[c2]).unwrap();
-        assert_eq!(nz_derive(&p(x.clone()), NzDomain::Z, &[h.clone()], &[bad]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Witness));
+        nz_derive(&p(y.clone()), NzDomain::Q, std::slice::from_ref(&h2), &[c2]).unwrap();
+        assert_eq!(nz_derive(&p(x.clone()), NzDomain::Z, std::slice::from_ref(&h), &[bad]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Witness));
         // In Z/6 (zero divisors: 2·3 = 0) neither the factor rule nor the product
-        // rule licenses division.
+        // rule licenses division, and zero-divisor multiples (2, 2·hx, 6) are refused.
         let cert6 = FactorCert { hyp: h.clone(), c: Rat::ONE, factors: vec![p(x.clone()), p(y.clone())] };
-        assert_eq!(nz_derive(&p(x.clone()), NzDomain::ZMod(6), &[h.clone()], &[cert6]).unwrap_err().code, ErrorCode::DivisionByZero);
+        assert_eq!(nz_derive(&p(x.clone()), NzDomain::ZMod(6), std::slice::from_ref(&h), &[cert6]).unwrap_err().code, ErrorCode::DivisionByZero);
         assert_eq!(nz_derive(&hx.mul(&hy).unwrap(), NzDomain::ZMod(6), &hyps, &[]).unwrap_err().code, ErrorCode::DivisionByZero);
-        nz_derive(&hx, NzDomain::ZMod(6), &hyps, &[]).unwrap(); // rule 2 still applies
+        assert_eq!(nz_derive(&Poly::constant(Rat::from_int(2)), NzDomain::ZMod(6), &[], &[]).unwrap_err().code, ErrorCode::DivisionByZero);
+        assert_eq!(nz_derive(&Poly::constant(Rat::from_int(6)), NzDomain::ZMod(6), &[], &[]).unwrap_err().code, ErrorCode::DivisionByZero);
+        assert_eq!(nz_derive(&hx.scale(&Rat::from_int(2)).unwrap(), NzDomain::ZMod(6), &hyps, &[]).unwrap_err().code, ErrorCode::DivisionByZero);
+        nz_derive(&hx, NzDomain::ZMod(6), &hyps, &[]).unwrap(); // unit multiple (1) still applies
+        nz_derive(&hx.scale(&Rat::from_int(5)).unwrap(), NzDomain::ZMod(6), &hyps, &[]).unwrap(); // 5 is a unit mod 6
         // rule 6 with a computed factorization (no certificate): x | x·y, multiplied out
-        nz_derive(&p(x.clone()), NzDomain::Q, &[h.clone()], &[]).unwrap();
-        assert_eq!(nz_derive(&p(x.clone()), NzDomain::ZMod(6), &[h.clone()], &[]).unwrap_err().code, ErrorCode::DivisionByZero);
+        nz_derive(&p(x.clone()), NzDomain::Q, std::slice::from_ref(&h), &[]).unwrap();
+        assert_eq!(nz_derive(&p(x.clone()), NzDomain::ZMod(6), std::slice::from_ref(&h), &[]).unwrap_err().code, ErrorCode::DivisionByZero);
         assert!(NzDomain::Fp(7).integral() && !NzDomain::ZMod(6).integral() && !NzDomain::Fp(6).integral());
     }
 
     #[test]
     fn ident_tag_on_false_certificate_identity() {
         let (s, cert) = blue_spread_cert(1, true);
-        let e = sos_check(&s, &cert, &declared()).unwrap_err();
+        let e = sos_check(&s, &cert, &declared(), &[]).unwrap_err();
         assert_eq!(e.code, ErrorCode::CertificateInvalid(CertDetail::Ident));
         assert_eq!(e.code.to_string(), "CertificateInvalid[ident]");
     }
@@ -840,7 +890,7 @@ mod tests {
             constraints: vec![],
             uses_hypotheses: vec![],
         };
-        assert_eq!(sos_check(&target, &cert_uncond, &[]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Sos));
+        assert_eq!(sos_check(&target, &cert_uncond, &[], &[]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Sos));
 
         let cert_unrel = SosCert {
             multiplier: m.clone(),
@@ -849,7 +899,7 @@ mod tests {
             constraints: vec![],
             uses_hypotheses: vec![a.clone()],
         };
-        assert_eq!(sos_check(&target, &cert_unrel, &[a]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Sos));
+        assert_eq!(sos_check(&target, &cert_unrel, &[a], &[]).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Sos));
 
         let cert_ok = SosCert {
             multiplier: m,
@@ -858,6 +908,6 @@ mod tests {
             constraints: vec![],
             uses_hypotheses: vec![xm1.clone()],
         };
-        assert!(sos_check(&target, &cert_ok, &[xm1]).is_ok());
+        assert!(sos_check(&target, &cert_ok, &[xm1], &[]).is_ok());
     }
 }

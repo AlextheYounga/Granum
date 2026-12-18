@@ -29,14 +29,28 @@ fn check_unkinded(z: &Z) -> KResult<()> {
     Ok(())
 }
 
+fn check_site_compat(z: &Z, site: SiteId, what: &str) -> KResult<()> {
+    if let Some(s) = z.site() {
+        if s != site {
+            return err(
+                ErrorCode::UndeclaredSymmetry,
+                format!("{what}: coordinate anchored at {s} cannot be used at {site} without TransportCert"),
+            );
+        }
+    }
+    Ok(())
+}
+
 impl Pt {
-    /// Per-axis point at `site`. Rejects empty coordinate lists (`WidthMismatch`)
-    /// or any coordinate with `Kind != Kind::None` (`KindMismatch`).
+    /// Per-axis point at `site`. Rejects empty coordinate lists (`WidthMismatch`),
+    /// coordinates anchored at a different site (`UndeclaredSymmetry`), or any
+    /// coordinate with `Kind != Kind::None` (`KindMismatch`).
     pub fn new(site: SiteId, coords: Vec<Z>) -> KResult<Pt> {
         if coords.is_empty() {
             return err(ErrorCode::WidthMismatch, "point must have dimension >= 1");
         }
         for c in &coords {
+            check_site_compat(c, site, "Pt::new")?;
             check_unkinded(c)?;
         }
         Ok(Pt { site, coords })
@@ -177,6 +191,12 @@ impl Form {
         for (i, (row_in, axis_i)) in entries.iter().zip(&axis_grains).enumerate() {
             let mut row_norm = Vec::with_capacity(n);
             for (j, (entry, axis_j)) in row_in.iter().zip(&axis_grains).enumerate() {
+                if let Some(s) = entry.site() {
+                    return err(
+                        ErrorCode::UndeclaredSymmetry,
+                        format!("form entry ({i},{j}) must be site-independent, got {s}"),
+                    );
+                }
                 if entry.kind() != Kind::None {
                     return err(
                         ErrorCode::KindMismatch,
@@ -283,6 +303,8 @@ impl Form {
             );
         }
         for (i, ((ui, vi), axis_i)) in u.iter().zip(v).zip(&self.axis_grains).enumerate() {
+            check_site_compat(ui, site, "dot_vec")?;
+            check_site_compat(vi, site, "dot_vec")?;
             check_unkinded(ui)?;
             check_unkinded(vi)?;
             if ui.grain() != axis_i {
@@ -316,13 +338,23 @@ impl Form {
         if terms.is_empty() {
             return Ok(Z::new(0, 1, self.target_grain.clone())?.with_site(Some(site)));
         }
-        let Some(first) = terms.first() else {
-            return Ok(Z::new(0, 1, self.target_grain.clone())?.with_site(Some(site)));
-        };
-        let mut acc = first.clone();
-        for t in terms.iter().skip(1) {
-            acc = acc.add(t)?;
+        // Balanced binary-tree reduction adds clog2(k) bits instead of k - 1.
+        let mut cur = terms;
+        while cur.len() > 1 {
+            let mut next = Vec::with_capacity(cur.len().saturating_add(1) / 2);
+            let mut it = cur.into_iter();
+            while let Some(a) = it.next() {
+                match it.next() {
+                    Some(b) => next.push(a.add(&b)?),
+                    None => next.push(a),
+                }
+            }
+            cur = next;
         }
+        let acc = cur
+            .into_iter()
+            .next()
+            .unwrap_or(Z::new(0, 1, self.target_grain.clone())?);
         Ok(acc.with_site(Some(site)))
     }
 
@@ -355,11 +387,11 @@ mod tests {
     use super::*;
 
     fn px() -> Grain {
-        Grain::unit("px")
+        Grain::unit("px").unwrap()
     }
 
     fn tick() -> Grain {
-        Grain::unit("tick")
+        Grain::unit("tick").unwrap()
     }
 
     fn blue_form(u: Grain) -> Form {

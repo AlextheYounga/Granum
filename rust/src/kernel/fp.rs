@@ -12,27 +12,66 @@ pub struct Field {
     w: u32,
 }
 
-/// Trial-division primality test (a bounded fold: `d` runs while `d·d ≤ n`).
+fn mul_mod(a: u64, b: u64, m: u64) -> u64 {
+    let prod = u128::from(a).saturating_mul(u128::from(b));
+    let rem = prod.checked_rem(u128::from(m)).unwrap_or(0);
+    u64::try_from(rem).unwrap_or(0)
+}
+
+fn pow_mod(mut base: u64, mut exp: u64, m: u64) -> u64 {
+    let mut acc = 1u64.checked_rem(m).unwrap_or(0);
+    base = base.checked_rem(m).unwrap_or(0);
+    while exp > 0 {
+        if exp & 1 == 1 {
+            acc = mul_mod(acc, base, m);
+        }
+        exp >>= 1;
+        if exp > 0 {
+            base = mul_mod(base, base, m);
+        }
+    }
+    acc
+}
+
+/// Deterministic 7-base Miller–Rabin primality test (proven exact for all `u64`,
+/// Sinclair 2011; zero floats, zero square roots, `O(log^3 n)`).
 pub fn is_prime(n: u64) -> bool {
     if n < 2 {
         return false;
     }
-    // Trial division with loop bound `d*d <= n`, the square computed with checked
-    // (width-checked) multiplication; no square root is used (kernel rule).
-    // Exhaustive: every factor pair n = d·e has one factor with d*d <= n, so if no
-    // d with d*d <= n divides n, n is prime. If d*d overflows u64 then d*d > n.
-    let mut d: u64 = 2;
-    while let Some(sq) = d.checked_mul(d) {
-        if sq > n {
-            break;
+    const SMALL: [u64; 12] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
+    for p in SMALL {
+        if n == p {
+            return true;
         }
-        if n.checked_rem(d) == Some(0) {
+        if n.checked_rem(p) == Some(0) {
             return false;
         }
-        d = match d.checked_add(1) {
-            Some(x) => x,
-            None => break,
-        };
+    }
+    let n1 = n.saturating_sub(1);
+    let s = n1.trailing_zeros();
+    let d = n1 >> s;
+    const BASES: [u64; 7] = [2, 325, 9375, 28_178, 450_775, 9_780_504, 1_795_265_022];
+    for base in BASES {
+        let a = base.checked_rem(n).unwrap_or(0);
+        if a == 0 {
+            continue;
+        }
+        let mut x = pow_mod(a, d, n);
+        if x == 1 || x == n1 {
+            continue;
+        }
+        let mut witness = true;
+        for _ in 1..s {
+            x = mul_mod(x, x, n);
+            if x == n1 {
+                witness = false;
+                break;
+            }
+        }
+        if witness {
+            return false;
+        }
     }
     true
 }
@@ -186,6 +225,9 @@ mod tests {
         assert_eq!(Field::new(15, 4).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Grid));
         assert_eq!(Field::new(4_294_967_297, 64).unwrap_err().code, ErrorCode::CertificateInvalid(CertDetail::Grid)); // 641 · 6700417
         assert!(is_prime(4_294_967_291) && !is_prime(1) && is_prime(2) && !is_prime(u64::MAX));
+        // Large 64-bit prime completes instantaneously via deterministic 7-base Miller-Rabin.
+        assert!(is_prime(u64::MAX - 58)); // 2^64 - 59
+        assert!(!is_prime(561) && !is_prime(341_550_071_728_321));
         let a = f.elem(5).unwrap();
         let b = f.elem(9).unwrap();
         assert_eq!(a.add(b).unwrap().value(), 1);

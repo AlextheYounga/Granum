@@ -18,10 +18,10 @@ use granum_kernel::{
 };
 
 fn px() -> Grain {
-    Grain::unit("px")
+    Grain::unit("px").unwrap()
 }
 fn tick() -> Grain {
-    Grain::unit("tick")
+    Grain::unit("tick").unwrap()
 }
 fn z(v: i128, w: u32, g: Grain) -> Z {
     Z::new(v, w, g).unwrap()
@@ -377,7 +377,7 @@ fn checker_abstraction_claims() {
     let cases: Vec<(&str, &str)> = vec![
         (r#"{"method":"abstraction","projection":{"codomain":2,"map":[0,1,0,1],"mode":"recoverable"},"target":{"kind":"congruence","step":[[1],[2],[3],[0]],"expect":{"quotient_step":[[1],[0]]}}}"#, "pass"),
         (r#"{"method":"abstraction","projection":{"codomain":2,"map":[0,0,1,1],"mode":"recoverable"},"target":{"kind":"congruence","step":[[1],[2],[3],[0]]}}"#, "reject"),
-        (r#"{"method":"reject","expect_error":"CertificateInvalid","expect_detail":"congruence","inner":{"method":"abstraction","projection":{"codomain":2,"map":[0,0,1,1],"mode":"recoverable"},"target":{"kind":"congruence","step":[[1],[2],[3],[0]]}}}"#, "pass"),
+        (r#"{"method":"reject","expect_error":"CertificateInvalid","expect_detail":"congruence","inner":{"method":"abstraction","projection":{"codomain":2,"map":[0,0,1,1],"mode":"recoverable"},"target":{"kind":"congruence","step":[[1],[2],[3],[0]]}}}"#, "reject"),
         (r#"{"method":"abstraction","projection":{"codomain":2,"map":[0,0,1,1],"mode":"lossy","dropped":"low bit"},"target":{"kind":"nondet_quotient","step":[[1],[2],[3],[0]],"observable":[10,20,50,100],"active":[[0]],"expect":{"transitions":[[[0,1]],[[0,1]]],"intervals":[[10,20]]}}}"#, "pass"),
         (r#"{"method":"abstraction","projection":{"codomain":2,"map":[0,0,1,1],"mode":"lossy","dropped":""},"target":{"kind":"nondet_quotient","step":[[1],[2],[3],[0]]}}"#, "reject"),
         (r#"{"method":"abstraction","projection":{"codomain":3,"map":[0,1,1,2],"mode":"recoverable"},"target":{"kind":"coarsen_order","mode":"strong_congruent","order":[[1,1,1,1],[0,1,0,1],[0,0,1,1],[0,0,0,1]],"expect":{"quotient_order":[[1,1,1],[0,1,1],[0,0,1]]}}}"#, "pass"),
@@ -395,4 +395,8 @@ fn checker_abstraction_claims() {
     }
     let (_, tag, _) = verdict(cases[4].0);
     assert_eq!(tag.as_deref(), Some("UndeclaredAbstraction"));
+    let rej_out = judge_claim_text(cases[2].0, None);
+    assert_eq!(rej_out.verdict, "reject");
+    assert_eq!(rej_out.matches_expected, Some(true));
+    assert_eq!(rej_out.tag.as_deref(), Some("CertificateInvalid[congruence]"));
 }

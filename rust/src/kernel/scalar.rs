@@ -10,8 +10,18 @@
 //! not fit. v0 backs values with `i128`/`u128`, so an inferred width above 128 is
 //! reported as `Overflow` (representation limit; a bigint backing would remove it).
 //!
-//! Operands of `+`, `−` and comparisons must have equal kinds (`KindMismatch`,
-//! checked first) and equal grains (`GrainMismatch`). `×` multiplies grains and drops the kind.
+//! Operands of `+`, `−` and comparisons must have equal sites (`UndeclaredSymmetry`,
+//! checked first), equal kinds (`KindMismatch`), and equal grains (`GrainMismatch`).
+//! `×` multiplies grains and drops the kind.
+//!
+//! Site anchors and measure kinds are earned only through sealed operations (`with_site`
+//! and `with_kind` are crate-internal):
+//!
+//! ```compile_fail
+//! use granum_kernel::{Grain, SiteId, Z};
+//! let z = Z::lit(1, 8, Grain::unit("px").unwrap()).unwrap();
+//! let _ = z.with_site(Some(SiteId(0))); // error: private method
+//! ```
 
 use core::cmp::Ordering;
 use core::fmt;
@@ -180,14 +190,14 @@ impl Z {
         self.site
     }
 
-    /// Tag with a measure kind.
-    pub fn with_kind(mut self, kind: Kind) -> Z {
+    /// Tag with a measure kind (crate-internal: external callers earn kinds only via sealed measures).
+    pub(crate) fn with_kind(mut self, kind: Kind) -> Z {
         self.kind = kind;
         self
     }
 
-    /// Tag with a spatial site anchor.
-    pub fn with_site(mut self, site: Option<SiteId>) -> Z {
+    /// Tag with a spatial site anchor (crate-internal: cross-site moves require `TransportCert`).
+    pub(crate) fn with_site(mut self, site: Option<SiteId>) -> Z {
         self.site = site;
         self
     }
@@ -456,7 +466,7 @@ mod tests {
     use super::*;
 
     fn px() -> Grain {
-        Grain::unit("px")
+        Grain::unit("px").unwrap()
     }
 
     #[test]

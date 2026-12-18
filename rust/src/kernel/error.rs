@@ -87,7 +87,7 @@ impl EstDetail {
 }
 
 /// Which part of a certificate failed (required on `CertificateInvalid`).
-/// The 16 tags are the suites' short tags (spec §4.2 + `sos`/`ident`/`grid`).
+/// The 21 tags are the suites' short tags (spec §4.2 + `sos`/`ident`/`grid` + v0.3 tags).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CertDetail {
     /// `refl`: POCert reflexivity, some `¬R[i][i]`.

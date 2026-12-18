@@ -143,7 +143,8 @@ impl Order {
 
     /// `x < y`.
     pub fn lt(&self, x: usize, y: usize) -> KResult<bool> {
-        Ok(x != y && self.le(x, y)?)
+        let le = self.le(x, y)?;
+        Ok(x != y && le)
     }
 
     /// Up-set `{ y : x ≤ y }`.
@@ -213,9 +214,12 @@ fn strict_cert(rel: &Rel) -> KResult<()> {
     for x in 0..n {
         let row_x = rel.row(x)?;
         for y in row_x.iter() {
-            for z in rel.row(y)?.iter() {
-                if !row_x.contains(z)? {
-                    return cert_err(CertDetail::Trans, format!("strict trans fails: {x} < {y} < {z} but not {x} < {z}"));
+            let row_y = rel.row(y)?;
+            if !row_y.is_subset(row_x)? {
+                for z in row_y.iter() {
+                    if !row_x.contains(z)? {
+                        return cert_err(CertDetail::Trans, format!("strict trans fails: {x} < {y} < {z} but not {x} < {z}"));
+                    }
                 }
             }
         }
@@ -228,6 +232,11 @@ impl StrictOrder {
     pub fn strict_order(rel: Rel) -> KResult<StrictOrder> {
         strict_cert(&rel)?;
         Ok(StrictOrder { lt: rel })
+    }
+
+    /// `n`.
+    pub fn n(&self) -> usize {
+        self.lt.n()
     }
 
     /// The underlying relation `<`.

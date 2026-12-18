@@ -232,6 +232,9 @@ fn sym_of(v: &CV) -> R<RatFn<Rat>> {
 }
 
 fn fact(n: usize) -> R<Rat> {
+    if n > 200 {
+        return kerr(ErrorCode::Overflow, format!("fact({n}) exceeds cap 200"));
+    }
     let mut r = Rat::ONE;
     for k in 2..=n {
         r = r.mul(Rat::from_int(k as i128))?;
@@ -322,9 +325,33 @@ struct Ctx {
     env: BTreeMap<String, CV>,
     tags: BTreeMap<String, &'static str>,
     sym_nonzero: Vec<Poly<Rat>>,
+    q_lim: Option<crate::BigInt>,
 }
 
 impl Ctx {
+    fn chk_q(&self, r: Rat) -> R<Rat> {
+        if let Some(lim) = self.q_lim {
+            if r.num_big().abs() > lim || r.den_big() > lim {
+                return kerr(ErrorCode::Overflow, format!("{r} exceeds the domain width"));
+            }
+        }
+        Ok(r)
+    }
+
+    fn chk_cv(&self, v: &CV) -> R<()> {
+        match v {
+            CV::Q(r) => {
+                self.chk_q(*r)?;
+            }
+            CV::L(xs) => {
+                for x in xs {
+                    self.chk_cv(x)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
     fn eval_str(&self, src: &str) -> R<CV> {
         let e = parse_expr(src).map_err(|s| {
             if s.contains("float") || s.contains("decimal") {
@@ -338,7 +365,7 @@ impl Ctx {
 
     fn ev(&self, e: &E) -> R<CV> {
         match e {
-            E::Int(n) => Ok(q(*n)),
+            E::Int(n) => Ok(CV::Q(self.chk_q(Rat::from_int(*n))?)),
             E::Name(n) => {
                 if let Some(t) = self.tags.get(n) {
                     return Ok(CV::Tag(t));
@@ -368,9 +395,9 @@ impl Ctx {
         }
         match (x, y) {
             (CV::Q(a), CV::L(v)) | (CV::L(v), CV::Q(a)) if op == '*' => {
-                Ok(CV::L(v.iter().map(|e| Ok(CV::Q(Rat::mul(*a, rat_of(e)?)?))).collect::<R<_>>()?))
+                Ok(CV::L(v.iter().map(|e| Ok(CV::Q(self.chk_q(Rat::mul(*a, rat_of(e)?)?)?))).collect::<R<_>>()?))
             }
-            (CV::Q(a), CV::Q(b)) => Ok(CV::Q(match op {
+            (CV::Q(a), CV::Q(b)) => Ok(CV::Q(self.chk_q(match op {
                 '+' => Rat::add(*a, *b)?,
                 '-' => Rat::sub(*a, *b)?,
                 '*' => Rat::mul(*a, *b)?,
@@ -382,7 +409,7 @@ impl Ctx {
                     rpow(*a, b.num_i128().ok_or_else(|| Fail::K(KernelError::new(ErrorCode::Overflow, "exponent > i128")))?)?
                 }
                 _ => return m(format!("op {op}")),
-            })),
+            })?)),
             (CV::Sym(_), _) | (_, CV::Sym(_)) => {
                 let (a, b) = (sym_of(x)?, sym_of(y)?);
                 Ok(CV::Sym(match op {
@@ -396,17 +423,26 @@ impl Ctx {
                     }
                     '^' => {
                         let n = int_of(y)?;
-                        let mut r = RatFn::from_int(&(), 1)?;
-                        if n >= 0 {
-                            for _ in 0..n {
-                                r = r.mul(&a)?;
-                            }
+                        let exp = n.unsigned_abs();
+                        if exp > 1024 {
+                            return kerr(ErrorCode::Overflow, format!("symbolic exponent {n} exceeds cap 1024"));
+                        }
+                        let mut base = if n >= 0 {
+                            a
                         } else {
                             let nz = NonZero::new(a.clone()).ok_or_else(|| Fail::K(KernelError::new(ErrorCode::DivisionByZero, "0^-k")))?;
                             crate::library::mpoly::nz_derive(a.num(), crate::library::mpoly::NzDomain::Q, &self.sym_nonzero, &[])?;
-                            let inv = RatFn::from_int(&(), 1)?.div(&nz)?;
-                            for _ in 0..n.unsigned_abs() {
-                                r = r.mul(&inv)?;
+                            RatFn::from_int(&(), 1)?.div(&nz)?
+                        };
+                        let mut r = RatFn::from_int(&(), 1)?;
+                        let mut e = exp;
+                        while e > 0 {
+                            if e & 1 == 1 {
+                                r = r.mul(&base)?;
+                            }
+                            e >>= 1;
+                            if e > 0 {
+                                base = base.mul(&base)?;
                             }
                         }
                         r
@@ -780,8 +816,8 @@ fn check_bound(b: &Bound<Rat>, j: &J) -> bool {
             let iv = j.get("interval").map(J::arr).unwrap_or(&[]);
             iv.len() == 2 && jrat(&iv[0]) == Some(*lo) && jrat(&iv[1]) == Some(*hi)
         }
-        Bound::Estimator { name, value, .. } => {
-            j.get("estimator").map(J::str) == Some(*name) && j.get("value").and_then(jrat) == Some(*value)
+        Bound::Estimator(eb) => {
+            j.get("estimator").map(J::str) == Some(eb.name()) && j.get("value").and_then(jrat) == Some(*eb.value())
         }
     }
 }
@@ -793,13 +829,16 @@ fn check_est_v02(v: &CV, j: &J) -> Result<(), String> {
     let inner = j.get("est").ok_or("record needs est")?;
     let bound_ok = match (e.bound(), inner.get("bound")) {
         (Bound::Interval { lo, hi }, Some(J::Arr(iv))) => iv.len() == 2 && jrat(&iv[0]) == Some(*lo) && jrat(&iv[1]) == Some(*hi),
-        (Bound::Estimator { name, value, .. }, Some(b @ J::Obj(_))) => {
+        (Bound::Estimator(eb), Some(b @ J::Obj(_))) => {
             // the record names a registry entry and its params; the crate's value is the
             // entry's value for those params (bernoulli: the variance r(1−r), not a bound)
-            b.get("estimator").map(J::str) == Some(*name)
+            let name = eb.name();
+            let value = *eb.value();
+            b.get("estimator").map(J::str) == Some(name)
                 && crate::library::estreg::lookup(name).is_some_and(|entry| {
                     let ps: Option<Vec<Rat>> = entry.params().iter().map(|p| b.get("params").and_then(|q| q.get(p)).and_then(jrat)).collect();
-                    ps.and_then(|ps| entry.bound(&ps).ok()).is_some_and(|eb| matches!(eb, Bound::Estimator { value: v, .. } if v == *value))
+                    ps.and_then(|ps| entry.bound(&ps).ok())
+                        .is_some_and(|b2| matches!(b2, Bound::Estimator(eb2) if *eb2.value() == value))
                 })
         }
         _ => false,
@@ -838,7 +877,7 @@ fn check_est(v: &CV, j: &J) -> Result<(), String> {
 // ----------------------------------------------------------------------------- methods
 
 fn new_ctx(c: &J) -> R<Ctx> {
-    let mut cx = Ctx { env: BTreeMap::new(), tags: BTreeMap::new(), sym_nonzero: Vec::new() };
+    let mut cx = Ctx { env: BTreeMap::new(), tags: BTreeMap::new(), sym_nonzero: Vec::new(), q_lim: None };
     for (k, v) in c.get("tags").map(J::obj).unwrap_or(&[]) {
         cx.tags.insert(k.clone(), intern_tag(v.str()));
     }
@@ -858,7 +897,11 @@ fn jval(v: &J) -> R<CV> {
 
 fn run_lets(cx: &mut Ctx, c: &J) -> R<()> {
     for l in c.get("let").map(J::arr).unwrap_or(&[]) {
-        let (name, src) = (l.arr()[0].str().to_string(), l.arr()[1].str());
+        let pair = l.arr();
+        if pair.len() != 2 {
+            return ferr("let entry must be a [name, expr] pair");
+        }
+        let (name, src) = (pair[0].str().to_string(), pair[1].str());
         let v = cx.eval_str(src)?;
         cx.env.insert(name, v);
     }
@@ -890,21 +933,48 @@ fn check_expect(cx: &Ctx, c: &J) -> R<()> {
 }
 
 fn m_compute(c: &J) -> R<()> {
+    let mut q_lim = None;
     if let Some(d) = c.get("domain") {
         let g = d.get("grain").map(J::str).unwrap_or("Q");
         if g != "Q" {
-            return Err(Fail::U(format!("causal evaluator only supports unbounded Q, not domain {}", jshow(d))));
+            return Err(Fail::U(format!("causal evaluator only supports Q, not domain {}", jshow(d))));
+        }
+        if let Some(wj) = d.get("width") {
+            let J::Num(raw) = wj else {
+                return ferr("domain.width must be an integer");
+            };
+            let Some(w_i) = wj.int() else {
+                return kerr(ErrorCode::Overflow, format!("domain.width {raw} exceeds integer range"));
+            };
+            if w_i > 1024 {
+                return Err(Fail::U(format!("domain width {w_i} > 1024 exceeds BigInt ceiling")));
+            }
+            let w32 = u32::try_from(w_i)
+                .map_err(|_| Fail::K(KernelError::new(ErrorCode::WidthMismatch, format!("width {w_i} out of range"))))?;
+            q_lim = Some(crate::BigInt::signed_limit(w32)?);
+        }
+    }
+    for key in ["nonzero", "certificate", "types", "defs", "decimal", "inverse_witness"] {
+        if c.get(key).is_some() {
+            return Err(Fail::U(format!("causal compute does not support algebra field '{key}'")));
         }
     }
     let mut cx = new_ctx(c)?;
+    cx.q_lim = q_lim;
+    for v in cx.env.values() {
+        cx.chk_cv(v)?;
+    }
     run_lets(&mut cx, c)?;
+    for v in cx.env.values() {
+        cx.chk_cv(v)?;
+    }
     check_expect(&cx, c)
 }
 
 fn slot_fail(e: common::SlotErr) -> Fail {
     match e {
         common::SlotErr::Kernel(k) => Fail::K(k),
-        common::SlotErr::Unsupported(u) => Fail::M(format!("unsupported: {u}")),
+        common::SlotErr::Unsupported(u) => Fail::U(u),
         common::SlotErr::Format(f) => Fail::F(crate::FormatError::new(f)),
     }
 }
@@ -954,13 +1024,41 @@ fn m_order(c: &J) -> R<()> {
     }
     let mut cx = new_ctx(c)?;
     let p = if let Some(pp) = c.get("perm2d") {
-        let ps: Vec<Vec<usize>> = pp.arr().iter().map(|r| r.arr().iter().map(|x| x.int().unwrap() as usize).collect()).collect();
+        let rows = pp.arr();
+        if rows.len() != 2 {
+            return ferr("perm2d must be a 2-element array [sigma, tau]");
+        }
+        let mut ps = Vec::with_capacity(2);
+        for r in rows {
+            let mut perm = Vec::new();
+            for x in r.arr() {
+                let xi = x.int().ok_or_else(|| Fail::F(crate::FormatError::new("perm2d entry must be an integer")))?;
+                let xu = usize::try_from(xi).map_err(|_| Fail::F(crate::FormatError::new("perm2d entry must be >= 0")))?;
+                perm.push(xu);
+            }
+            ps.push(perm);
+        }
         Order2D::new(Perm::new(ps[0].clone())?, Perm::new(ps[1].clone())?)?.to_order()?
     } else {
         let r = match c.get("R").ok_or_else(|| Fail::F(crate::FormatError::new("check missing required 'R'")))? {
             J::Str(s) => rel_of(&cx.eval_str(s)?)?,
-            J::Arr(rows) => Rel::from_matrix(&rows.iter().map(|r| r.arr().iter().map(|x| x.int() == Some(1)).collect()).collect::<Vec<_>>())?,
-            _ => return m("bad R"),
+            J::Arr(rows) => {
+                let mut m = Vec::with_capacity(rows.len());
+                for row in rows {
+                    let J::Arr(cells) = row else { return ferr("R matrix row must be an array") };
+                    let mut rr = Vec::with_capacity(cells.len());
+                    for x in cells {
+                        match x {
+                            J::Num(_) if x.int() == Some(0) => rr.push(false),
+                            J::Num(_) if x.int() == Some(1) => rr.push(true),
+                            _ => return ferr("R matrix entries must be 0 or 1"),
+                        }
+                    }
+                    m.push(rr);
+                }
+                Rel::from_matrix(&m)?
+            }
+            _ => return ferr("bad R"),
         };
         if matches!(c.get("strict"), Some(J::Bool(true))) {
             StrictOrder::strict_order(r)?;
@@ -981,6 +1079,17 @@ fn m_order(c: &J) -> R<()> {
 }
 
 fn m_identity(c: &J) -> R<()> {
+    for key in ["certificate", "field_p", "truncate", "series"] {
+        if c.get(key).is_some() {
+            return Err(Fail::U(format!("causal identity does not support algebra field '{key}'")));
+        }
+    }
+    let Some(J::Arr(claims)) = c.get("claims") else {
+        return ferr("identity: 'claims' must be a non-empty array of [lhs, rhs] pairs");
+    };
+    if claims.is_empty() {
+        return ferr("identity: 'claims' must be non-empty");
+    }
     let mut cx = new_ctx(c)?;
     for (i, v) in c.get("vars").map(J::arr).unwrap_or(&[]).iter().enumerate() {
         cx.env.insert(v.str().to_string(), CV::Sym(RatFn::poly(Poly::var(&(), i)?)?));
@@ -1007,9 +1116,14 @@ fn m_identity(c: &J) -> R<()> {
         }
         cx.sym_nonzero.push(rf.num().clone());
     }
-    let claims = c.get("claims").ok_or_else(|| Fail::F(crate::FormatError::new("identity: missing required 'claims'")))?.arr();
     for cl in claims {
-        let (l, r) = (sym_of(&cx.eval_str(cl.arr()[0].str())?)?, sym_of(&cx.eval_str(cl.arr()[1].str())?)?);
+        let J::Arr(pair) = cl else {
+            return ferr("identity: each claim must be a [lhs, rhs] pair");
+        };
+        if pair.len() != 2 {
+            return ferr("identity: each claim must be a [lhs, rhs] pair");
+        }
+        let (l, r) = (sym_of(&cx.eval_str(pair[0].str())?)?, sym_of(&cx.eval_str(pair[1].str())?)?);
         mpoly::identity(&l, &r)?;
     }
     Ok(())
@@ -1039,7 +1153,7 @@ struct Pred {
 }
 
 fn state_ctx(s: &GrowState) -> R<Ctx> {
-    let mut cx = Ctx { env: BTreeMap::new(), tags: BTreeMap::new(), sym_nonzero: Vec::new() };
+    let mut cx = Ctx { env: BTreeMap::new(), tags: BTreeMap::new(), sym_nonzero: Vec::new(), q_lim: None };
     let r = s.relation()?;
     cx.env.insert("P".into(), Order::order(r.clone()).map(CV::Ord).unwrap_or(CV::Rel(r.clone())));
     cx.env.insert("R".into(), CV::Rel(r));
@@ -1192,13 +1306,24 @@ fn m_process(c: &J) -> R<()> {
     }
     let p = SuiteGrow { g: Grow { cap, inv, start: GrowState::empty() }, preds };
     let mk_input = |j: &J| -> R<GrowInput> {
-        let xs = |j: &J| -> Vec<usize> { j.arr().iter().map(|x| x.int().unwrap() as usize).collect() };
+        let xs = |j: &J| -> R<Vec<usize>> {
+            let J::Arr(arr) = j else {
+                return ferr("growth input must be an array of non-negative integers");
+            };
+            let mut out = Vec::with_capacity(arr.len());
+            for x in arr {
+                let xi = x.int().ok_or_else(|| Fail::F(crate::FormatError::new("growth input entry must be an integer")))?;
+                let xu = usize::try_from(xi).map_err(|_| Fail::F(crate::FormatError::new("growth input entry must be >= 0")))?;
+                out.push(xu);
+            }
+            Ok(out)
+        };
         Ok(match step_name {
-            "grow_stem" => GrowInput::Stem(xs(j)),
-            "grow_select" => GrowInput::Select(xs(j)),
+            "grow_stem" => GrowInput::Stem(xs(j)?),
+            "grow_select" => GrowInput::Select(xs(j)?),
             "grow_explicit" => GrowInput::Explicit {
-                past: xs(j.get("past").unwrap_or(&J::Arr(vec![]))),
-                future: xs(j.get("future").unwrap_or(&J::Arr(vec![]))),
+                past: xs(j.get("past").unwrap_or(&J::Arr(vec![])))?,
+                future: xs(j.get("future").unwrap_or(&J::Arr(vec![])))?,
             },
             s => return m(format!("unknown step {s}")),
         })
@@ -1266,8 +1391,11 @@ fn m_process(c: &J) -> R<()> {
             Some(o) => return ferr(format!("exhaustive must be an object, got {}", jshow(o))),
             None => None,
         };
-        if let Some(e) = ex_k {
-            let e = e as usize;
+        if let Some(e_i) = ex_k {
+            let e = usize::try_from(e_i).map_err(|_| Fail::F(crate::FormatError::new(format!("states_k_max {e_i} must be >= 0"))))?;
+            if e > 8 {
+                return kerr(ErrorCode::Overflow, format!("exhaustive states_k_max {e} exceeds cap 8"));
+            }
             let (mut states, mut pairs, mut widen) = (0i128, 0i128, 0i128);
             let mut level = vec![p.init()];
             let mut seen: std::collections::BTreeSet<Vec<u64>> = std::collections::BTreeSet::new();
@@ -1279,8 +1407,13 @@ fn m_process(c: &J) -> R<()> {
                 for s in &level {
                     states += 1;
                     let inputs: Vec<GrowInput> = match step_name {
-                        "grow_stem" => growth::stems(s).into_iter().map(|m| GrowInput::Stem(growth::mask_list(m))).collect(),
-                        "grow_select" => (0..(1u64 << s.k())).map(|m| GrowInput::Select(growth::mask_list(m))).collect(),
+                        "grow_stem" => growth::try_stems(s)?.into_iter().map(|m| GrowInput::Stem(growth::mask_list(m))).collect(),
+                        "grow_select" => {
+                            if s.k() > growth::STEMS_CAP {
+                                return kerr(ErrorCode::Overflow, format!("grow_select k = {} exceeds cap {}", s.k(), growth::STEMS_CAP));
+                            }
+                            (0..(1u64 << s.k())).map(|m| GrowInput::Select(growth::mask_list(m))).collect()
+                        }
                         o => return m(format!("exhaustive: unsupported step {o}")),
                     };
                     for i in inputs {
@@ -1324,7 +1457,12 @@ fn m_process(c: &J) -> R<()> {
 
     if let Some(me) = c.get("measure") {
         let d = dyn_.clone().ok_or_else(|| Fail::M("measure without dynamics".into()))?;
-        let n = me.get("n").and_then(J::int).unwrap() as usize;
+        let n_i = me
+            .get("n")
+            .and_then(J::int)
+            .ok_or_else(|| Fail::F(crate::FormatError::new("measure missing integer 'n'")))?;
+        let n = usize::try_from(n_i)
+            .map_err(|_| Fail::F(crate::FormatError::new(format!("measure.n {n_i} must be >= 0"))))?;
         let all = growth::measure(&d, n)?;
         let mut total = Rat::ZERO;
         let mut classes: BTreeMap<u128, Vec<(Order, Rat)>> = BTreeMap::new();
@@ -1335,7 +1473,8 @@ fn m_process(c: &J) -> R<()> {
                 if let Dynamics::Percolation(pp) = &d {
                     let l = orders::links(&o)?.len() as i128;
                     let rr = orders::pairs(&o).len() as i128;
-                    let f = rpow(*pp, l)?.mul(rpow(Rat::ONE.sub(*pp)?, (n * (n - 1) / 2) as i128 - rr)?)?;
+                    let pairs_max = (n.saturating_mul(n.saturating_sub(1)) / 2) as i128;
+                    let f = rpow(*pp, l)?.mul(rpow(Rat::ONE.sub(*pp)?, pairs_max - rr)?)?;
                     if f != *pr {
                         return m(format!("covariant form: P = {pr}, p^L q^(C(n,2)-R) = {f}"));
                     }
@@ -1374,8 +1513,12 @@ fn m_process(c: &J) -> R<()> {
             }
         }
         for (name, cl) in me.get("expect_class").map(J::obj).unwrap_or(&[]) {
-            let cx = Ctx { env: BTreeMap::new(), tags: BTreeMap::new(), sym_nonzero: Vec::new() };
-            let o = match cx.eval_str(cl.get("causet").unwrap().str())? {
+            let cx = Ctx { env: BTreeMap::new(), tags: BTreeMap::new(), sym_nonzero: Vec::new(), q_lim: None };
+            let causet_s = cl
+                .get("causet")
+                .ok_or_else(|| Fail::F(crate::FormatError::new(format!("expect_class.{name} missing 'causet'"))))?
+                .str();
+            let o = match cx.eval_str(causet_s)? {
                 CV::Ord(o) => o,
                 _ => return m("causet is not an order"),
             };
@@ -1385,8 +1528,17 @@ fn m_process(c: &J) -> R<()> {
             let members = classes.get(&growth::canonical(&o)?).ok_or_else(|| Fail::M(format!("class {name} not grown")))?;
             let pc = members.iter().try_fold(Rat::ZERO, |a, (_, x)| a.add(*x))?;
             let w = members.len() as i128;
-            if Some(pc) != cl.get("P").and_then(jrat) || Some(w) != cl.get("W").and_then(J::int) {
-                return m(format!("class {name}: crate P = {pc}, W = {w}; suite P = {}, W = {}", jshow(cl.get("P").unwrap()), jshow(cl.get("W").unwrap())));
+            let pj = cl
+                .get("P")
+                .ok_or_else(|| Fail::F(crate::FormatError::new(format!("expect_class.{name} missing 'P'"))))?;
+            let p_ok = Some(pc) == jrat(pj);
+            let w_ok = match cl.get("W") {
+                Some(wj) => Some(w) == wj.int(),
+                None => true,
+            };
+            if !p_ok || !w_ok {
+                let ws = cl.get("W").map(jshow).unwrap_or_else(|| "omitted".to_string());
+                return m(format!("class {name}: crate P = {pc}, W = {w}; suite P = {}, W = {ws}", jshow(pj)));
             }
         }
     }
@@ -1425,9 +1577,10 @@ fn m_process(c: &J) -> R<()> {
         };
         let starts: Vec<GrowState> = match lv.get("starts") {
             Some(J::Str(s)) if s == "reachable" => {
-                let kmax = lv.get("states_k_max").and_then(J::int).ok_or_else(|| Fail::F(crate::FormatError::new("starts = 'reachable' requires states_k_max")))?;
+                let kmax_i = lv.get("states_k_max").and_then(J::int).ok_or_else(|| Fail::F(crate::FormatError::new("starts = 'reachable' requires states_k_max")))?;
+                let kmax = usize::try_from(kmax_i).map_err(|_| Fail::F(crate::FormatError::new(format!("states_k_max {kmax_i} must be >= 0"))))?;
                 let mut v = Vec::new();
-                for k in 0..=kmax as usize {
+                for k in 0..=kmax {
                     for s in growth::natural_causets(k)? {
                         v.push(GrowState::from_pasts(s.pasts.clone()));
                     }
@@ -1454,11 +1607,16 @@ fn m_process(c: &J) -> R<()> {
         let g = Grow { cap, inv: p.g.inv, start: GrowState::empty() };
         let input_kind = c.get("input").map(J::str);
         let explicit: Vec<GrowInput> = c.get("input_set").map(J::arr).unwrap_or(&[]).iter().map(&mk_input).collect::<R<_>>()?;
-        let enumerate = |s: &GrowState| -> Vec<GrowInput> {
+        let enumerate = |s: &GrowState| -> R<Vec<GrowInput>> {
             match input_kind {
-                Some("stem") => growth::stems(s).into_iter().map(|m| GrowInput::Stem(growth::mask_list(m))).collect(),
-                Some("selection") => (0..(1u64 << s.k())).map(|m| GrowInput::Select(growth::mask_list(m))).collect(),
-                _ => explicit.clone(),
+                Some("stem") => Ok(growth::try_stems(s)?.into_iter().map(|m| GrowInput::Stem(growth::mask_list(m))).collect()),
+                Some("selection") => {
+                    if s.k() > growth::STEMS_CAP {
+                        return kerr(ErrorCode::Overflow, format!("selection k = {} exceeds cap {}", s.k(), growth::STEMS_CAP));
+                    }
+                    Ok((0..(1u64 << s.k())).map(|m| GrowInput::Select(growth::mask_list(m))).collect())
+                }
+                _ => Ok(explicit.clone()),
             }
         };
         let ok_after = |t: &GrowState, e: &Emit<growth::GrowOut, usize>| -> R<bool> { Ok(matches!(e, Emit::Out(_)) && target.holds(t)?) };
@@ -1468,13 +1626,13 @@ fn m_process(c: &J) -> R<()> {
             s: &GrowState,
             d: usize,
             all: bool,
-            en: &dyn Fn(&GrowState) -> Vec<GrowInput>,
+            en: &dyn Fn(&GrowState) -> R<Vec<GrowInput>>,
             ok: &dyn Fn(&GrowState, &Emit<growth::GrowOut, usize>) -> R<bool>,
         ) -> R<bool> {
             if d == 0 {
                 return Ok(false);
             }
-            let ins = en(s);
+            let ins = en(s)?;
             if ins.is_empty() {
                 return Ok(false);
             }
@@ -1560,9 +1718,13 @@ fn legacy_live(c: &J, lv: &J, cap: usize, inv: GrowInvariants) -> R<()> {
             },
         };
         let kmax = match lv.get("states_k_max").and_then(J::int) {
-            Some(k) => k as usize,
+            Some(k) if (0..=7).contains(&k) => k as usize,
+            Some(k) => return ferr(format!("legacy live states_k_max = {k} out of range 0..=7")),
             None => return ferr("legacy live needs states_k_max (the start set)"),
         };
+        if bound.is_some_and(|b| b > 1000) {
+            return ferr("legacy live bound B exceeds 1000");
+        }
         match lv.get("psi").map(J::str) {
             Some("newborn is a post" | "newborn is a post (eventually)") => {}
             o => return ferr(format!("unknown liveness predicate psi = {o:?}")),
@@ -1610,6 +1772,9 @@ impl Process for Policy {
 }
 
 pub fn check(c: &J) -> R<()> {
+    if c.get("uses_hypotheses").is_some() {
+        return ferr("claim-level uses_hypotheses (it belongs in certificate)");
+    }
     if spec_v011() {
         closed_objects(c).map_err(|e| Fail::F(crate::FormatError::new(e)))?;
     }
@@ -1640,7 +1805,13 @@ pub fn check(c: &J) -> R<()> {
         }
         "process" => m_process(c),
         "all" => {
-            for sub in c.get("checks").map(J::arr).unwrap_or(&[]) {
+            let Some(J::Arr(subs)) = c.get("checks") else {
+                return ferr("all: 'checks' must be a non-empty array");
+            };
+            if subs.is_empty() {
+                return ferr("all: 'checks' must be non-empty");
+            }
+            for sub in subs {
                 check(sub)?;
             }
             Ok(())
@@ -1682,7 +1853,7 @@ pub fn check(c: &J) -> R<()> {
                 Ok(()) => m(format!("crate accepted; suite expects {want}")),
             }
         }
-        x => m(format!("unsupported method {x}")),
+        x => Err(Fail::U(format!("unsupported method {x}"))),
     }
 }
 
@@ -1697,6 +1868,9 @@ pub fn judge_entry(e: &J) -> R<()> {
 /// Judge one `format_tests` item exactly as `causal_set_suite` does. Shared
 /// with the `granum_check` binary.
 pub fn judge_format_test(e: &J) -> R<()> {
+    if let Some(entry) = e.get("entry") {
+        return judge_entry(entry);
+    }
     let c = e.get("check").ok_or_else(|| Fail::F(crate::FormatError::new("format_test: missing required 'check'")))?;
     check(c)
 }

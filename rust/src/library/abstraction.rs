@@ -232,6 +232,10 @@ impl NondetQuotient {
     /// in `⋃_{c ∈ active} π⁻¹(c)`. Returns an `Est[Rat]` with `Bound::Interval { lo, hi }`
     /// and midpoint `(lo + hi) / 2`, making zero distributional assumptions.
     pub fn observable_interval(&self, active: &Set, obs: &[Rat]) -> KResult<Est<Rat>> {
+        let k = self.projection.codomain();
+        if active.universe() != k {
+            return err(ErrorCode::WidthMismatch, format!("active set universe {} != {k}", active.universe()));
+        }
         let n = self.projection.domain();
         if obs.len() != n {
             return err(ErrorCode::WidthMismatch, format!("observable len {} != domain {n}", obs.len()));

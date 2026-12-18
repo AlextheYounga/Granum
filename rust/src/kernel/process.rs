@@ -137,12 +137,19 @@ pub fn bounded_live<P: Process>(
         if !p.invariant(&s) {
             return Err(KernelError::new(ErrorCode::InvariantFails, "after step").at_step(t));
         }
-        if psi(&s, &e) {
-            return Ok(t);
-        }
-        if !matches!(e, Emit::Out(_)) {
-            stopped = true;
-            break;
+        match &e {
+            Emit::Out(_) => {
+                if psi(&s, &e) {
+                    return Ok(t);
+                }
+            }
+            Emit::Widen(_) => {
+                stopped = true;
+                break;
+            }
+            Emit::Halt(code) => {
+                return Err(KernelError::new(*code, "process halted before reaching target").at_step(t));
+            }
         }
     }
     if !stopped && t < b {

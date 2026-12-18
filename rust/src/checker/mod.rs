@@ -15,7 +15,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use crate::{ErrorCode, EstDetail, FormatError, KernelError};
 use common::{parse_json_strict, with_spec, SpecMode, J};
 
-pub const KERNEL_VERSION: &str = "granum v0.3";
+pub const KERNEL_VERSION: &str = "granum v0.3.1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuiteHalf {
@@ -223,7 +223,7 @@ fn judge_causal(e: &J) -> Out {
     let want = c.and_then(|c| c.get("expect_error")).map(J::str).unwrap_or("").to_string();
     let detail = c.and_then(|c| c.get("expect_detail")).map(J::str);
     let mut o = match &outer {
-        Err(causal::Fail::F(_)) => cau_out(&outer),
+        Err(causal::Fail::F(_) | causal::Fail::U(_)) => cau_out(&outer),
         _ => match c.and_then(|c| c.get("inner")) {
             Some(inner) => cau_out(&causal::check(inner)),
             None => cau_out(&outer),
@@ -232,7 +232,52 @@ fn judge_causal(e: &J) -> Out {
     if o.verdict == "pass" {
         o.reason = "the kernel accepted the inner claim (no error raised)".into();
     }
-    o.matches_expected = Some(outer.is_ok());
+    o.matches_expected = match &outer {
+        Ok(_) => Some(true),
+        Err(causal::Fail::U(_)) => None,
+        Err(_) => Some(false),
+    };
+    o.expected = (!want.is_empty()).then(|| detail.map_or_else(|| want.clone(), |d| format!("{want}[{d}]")));
+    o
+}
+
+fn judge_v03(e: &J, payload: &J) -> Out {
+    if e.get("expect_format_error").is_some() {
+        let want = e.get("expect_format_error").map(J::str).unwrap_or("").to_string();
+        let r = if let Err(m) = common::no_floats(e, "entry") {
+            Err(algebra::Fail::Format(FormatError::new(m)))
+        } else {
+            v03::check(payload)
+        };
+        let mut o = alg_out(&r);
+        o.matches_expected = Some(matches!(&r, Err(algebra::Fail::Format(_))));
+        o.expected = Some(format!("FormatError: {want}"));
+        return o;
+    }
+    if let Err(m) = common::no_floats(e, "entry") {
+        return format_out(&FormatError::new(m));
+    }
+    let outer = v03::check(payload);
+    if payload.get("method").map(J::str) != Some("reject") {
+        return alg_out(&outer);
+    }
+    let want = payload.get("expect_error").map(J::str).unwrap_or("").to_string();
+    let detail = payload.get("expect_detail").map(J::str);
+    let mut o = match &outer {
+        Err(algebra::Fail::Format(_) | algebra::Fail::Unsupported(_)) => alg_out(&outer),
+        _ => match payload.get("inner") {
+            Some(inner) => alg_out(&v03::check(inner)),
+            None => alg_out(&outer),
+        },
+    };
+    if o.verdict == "pass" {
+        o.reason = "the kernel accepted the inner claim (no error raised)".into();
+    }
+    o.matches_expected = match &outer {
+        Ok(_) => Some(true),
+        Err(algebra::Fail::Unsupported(_)) => None,
+        Err(_) => Some(false),
+    };
     o.expected = (!want.is_empty()).then(|| detail.map_or_else(|| want.clone(), |d| format!("{want}[{d}]")));
     o
 }
@@ -319,9 +364,16 @@ const CAUSAL_FNS: &[&str] = &[
     "width",
 ];
 
+const SKIP_ROUTING_KEYS: &[&str] = &["expect_detail", "expect_format_error", "note", "notes", "title", "name"];
+
 fn has_causal_structure(j: &J) -> bool {
     match j {
-        J::Obj(kv) => kv.iter().any(|(k, v)| CAUSAL_KEYS.contains(&k.as_str()) || has_causal_structure(v)),
+        J::Obj(kv) => kv.iter().any(|(k, v)| {
+            if SKIP_ROUTING_KEYS.contains(&k.as_str()) {
+                return false;
+            }
+            CAUSAL_KEYS.contains(&k.as_str()) || has_causal_structure(v)
+        }),
         J::Arr(a) => a.iter().any(has_causal_structure),
         J::Str(s) => has_causal_call(s),
         _ => false,
@@ -355,16 +407,29 @@ fn has_causal_call(s: &str) -> bool {
     false
 }
 
-/// Route a claim strictly from its semantic `check` payload (§4.1: non-semantic
-/// metadata such as `area`, `source`, `id`, `title`, and `notes` is ignored).
-pub fn detect_half(e: &J) -> SuiteHalf {
-    let target = e.get("entry").unwrap_or(e);
-    let payload = target.get("check").unwrap_or(target);
+fn is_causal_payload(payload: &J) -> bool {
     let method = payload.get("method").map(J::str).unwrap_or("");
     if has_causal_structure(payload)
         || (method == "order" && payload.get("let").is_some_and(|l| !l.arr().is_empty()))
         || (method == "identity" && payload.get("inputs").is_some())
     {
+        return true;
+    }
+    if method == "reject" {
+        return payload.get("inner").is_some_and(is_causal_payload);
+    }
+    if method == "all" {
+        return payload.get("checks").is_some_and(|cs| cs.arr().iter().any(is_causal_payload));
+    }
+    false
+}
+
+/// Route a claim strictly from its semantic `check` payload (§4.1: non-semantic
+/// metadata such as `area`, `source`, `id`, `title`, and `notes` is ignored).
+pub fn detect_half(e: &J) -> SuiteHalf {
+    let target = e.get("entry").unwrap_or(e);
+    let payload = target.get("check").unwrap_or(target);
+    if is_causal_payload(payload) {
         SuiteHalf::Causal
     } else {
         SuiteHalf::Wildberger
@@ -389,13 +454,14 @@ pub fn judge_claim_text(text: &str, explicit_half: Option<SuiteHalf>) -> Out {
         Ok(_) => return Out::new("format_error", "input is not a JSON object (expected one suite entry)"),
         Err(m) => return Out::new("format_error", format!("input is not valid JSON: {m}")),
     };
-    let payload = e.get("check").unwrap_or(&e);
+    let target = e.get("entry").unwrap_or(&e);
+    let payload = target.get("check").unwrap_or(target);
     if v03::is_v03(payload) {
         let id = e.get("id").map(|i| i.str().to_string()).filter(|s| !s.is_empty());
-        let judged = catch_unwind(AssertUnwindSafe(|| alg_out(&v03::check(payload))));
+        let judged = catch_unwind(AssertUnwindSafe(|| with_spec(SpecMode::V02, || judge_v03(&e, payload))));
         let mut o = judged.unwrap_or_else(|p| Out::new("internal_error", format!("internal checker panic: {}", panic_text(p.as_ref()))));
         o.id = id;
-        o.suite = Some(SuiteHalf::Wildberger);
+        o.suite = Some(explicit_half.unwrap_or(SuiteHalf::Wildberger));
         return o;
     }
     let half = explicit_half.unwrap_or_else(|| detect_half(&e));

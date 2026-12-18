@@ -1024,6 +1024,9 @@
         "nonzero": {
           "$ref": "#/$defs/exprs"
         },
+        "assumptions_nonneg": {
+          "$ref": "#/$defs/exprs"
+        },
         "claims_nonneg": {
           "$ref": "#/$defs/claims_nonneg",
           "maxItems": 1
@@ -1250,6 +1253,9 @@
           "$ref": "#/$defs/let"
         },
         "nonzero": {
+          "$ref": "#/$defs/exprs"
+        },
+        "assumptions_nonneg": {
           "$ref": "#/$defs/exprs"
         },
         "claims_nonneg": {

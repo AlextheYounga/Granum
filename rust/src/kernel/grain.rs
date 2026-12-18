@@ -167,10 +167,13 @@ impl Grain {
     }
 
     /// A named unit, e.g. `Grain::unit("px")`.
-    pub fn unit(name: &str) -> Grain {
+    /// Rejects empty names, names not starting with an ASCII letter, or names
+    /// containing characters outside `[A-Za-z0-9_-]` (`NotCanonical`).
+    pub fn unit(name: &str) -> KResult<Grain> {
+        validate_unit_name(name)?;
         let mut units = BTreeMap::new();
         units.insert(name.to_string(), 1);
-        Grain { units, scale_num: 1, scale_den: 1 }
+        Ok(Grain { units, scale_num: 1, scale_den: 1 })
     }
 
     fn normalise(mut self) -> Grain {
@@ -260,18 +263,27 @@ impl Grain {
         self.mul(&other.inv()?)
     }
 
-    /// `g^p` for integer exponent `p`.
+    /// `g^p` for integer exponent `p`, in `O(log |p|)` steps.
     pub fn pow(&self, p: i32) -> KResult<Grain> {
         if p == 0 {
             return Ok(Grain::one());
         }
-        let base = if p < 0 { self.inv()? } else { self.clone() };
-        let exp = p.unsigned_abs();
-        let mut acc = Grain::one();
-        for _ in 0..exp {
-            acc = acc.mul(&base)?;
+        let mut units = BTreeMap::new();
+        for (u, &e) in &self.units {
+            let pe = e.checked_mul(p).ok_or_else(|| overflow("grain exponent"))?;
+            if pe != 0 {
+                units.insert(u.clone(), pe);
+            }
         }
-        Ok(acc)
+        let (bn, bd) = if p < 0 {
+            (self.scale_den, self.scale_num)
+        } else {
+            (self.scale_num, self.scale_den)
+        };
+        let exp = p.unsigned_abs();
+        let scale_num = pow_u64(bn, exp)?;
+        let scale_den = pow_u64(bd, exp)?;
+        Ok(Grain { units, scale_num, scale_den }.normalise())
     }
 
     /// `g / d` (finer grain by an integer factor `d ≥ 1`; `d == 0` is `DivisionByZero`).
@@ -333,6 +345,37 @@ impl Grain {
     }
 }
 
+fn pow_u64(mut base: u64, mut exp: u32) -> KResult<u64> {
+    if base == 1 || exp == 0 {
+        return Ok(1);
+    }
+    let mut acc: u64 = 1;
+    while exp > 0 {
+        if exp & 1 == 1 {
+            acc = acc.checked_mul(base).ok_or_else(|| overflow("grain scale"))?;
+        }
+        exp >>= 1;
+        if exp > 0 {
+            base = base.checked_mul(base).ok_or_else(|| overflow("grain scale"))?;
+        }
+    }
+    Ok(acc)
+}
+
+fn validate_unit_name(name: &str) -> KResult<()> {
+    let bytes = name.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return err(ErrorCode::NotCanonical, "grain unit name must be non-empty");
+    };
+    if !first.is_ascii_alphabetic() {
+        return err(ErrorCode::NotCanonical, format!("invalid grain unit name '{name}' (must start with ASCII letter)"));
+    }
+    if !bytes.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-') {
+        return err(ErrorCode::NotCanonical, format!("invalid grain unit name '{name}'"));
+    }
+    Ok(())
+}
+
 fn parse_grain_factor(tok: &str) -> KResult<Grain> {
     let (base, exp) = if let Some((b, e)) = tok.split_once('^') {
         let e_val: i32 = e.trim().parse().map_err(|_| {
@@ -345,14 +388,15 @@ fn parse_grain_factor(tok: &str) -> KResult<Grain> {
     if base.is_empty() {
         return err(ErrorCode::NotCanonical, format!("empty grain factor '{tok}'"));
     }
-    if let Ok(n) = base.parse::<u64>() {
+    if base.starts_with('-') || base.starts_with('+') {
+        return err(ErrorCode::NotCanonical, format!("signed grain scale or unit '{base}' is not allowed"));
+    }
+    if base.bytes().all(|b| b.is_ascii_digit()) {
+        let n = base.parse::<u64>().map_err(|_| overflow("grain scale exceeds u64"))?;
         let g = Grain::one().times(n)?;
         return g.pow(exp);
     }
-    if !base.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
-        return err(ErrorCode::NotCanonical, format!("invalid grain unit name '{base}'"));
-    }
-    Grain::unit(base).pow(exp)
+    Grain::unit(base)?.pow(exp)
 }
 
 impl fmt::Display for Grain {
@@ -394,7 +438,7 @@ mod tests {
 
     #[test]
     fn grain_group_laws() {
-        let px = Grain::unit("px");
+        let px = Grain::unit("px").unwrap();
         let px2 = px.mul(&px).unwrap();
         assert_eq!(px2.to_string(), "px^2");
         assert!(px2.div(&px2).unwrap().is_one());
@@ -402,12 +446,12 @@ mod tests {
         assert_ne!(px.per(2).unwrap(), px);
         assert_eq!(px.per(4).unwrap().to_string(), "px/4");
         assert_eq!(px.per(2).unwrap().inv().unwrap().to_string(), "2·px^-1");
-        assert_ne!(Grain::unit("tick"), px);
+        assert_ne!(Grain::unit("tick").unwrap(), px);
     }
 
     #[test]
     fn zero_scale_errors_and_cross_cancel() {
-        let px = Grain::unit("px");
+        let px = Grain::unit("px").unwrap();
         assert_eq!(px.per(0).unwrap_err().code, ErrorCode::DivisionByZero);
         assert_eq!(px.times(0).unwrap_err().code, ErrorCode::NotInGrain);
         let big: u64 = 1_000_000_000_000;
@@ -421,7 +465,7 @@ mod tests {
     #[test]
     fn grain_parse_and_sha256_canonical() {
         let g1 = Grain::parse("px^2/tick^2").unwrap();
-        let g2 = Grain::unit("px").pow(2).unwrap().div(&Grain::unit("tick").pow(2).unwrap()).unwrap();
+        let g2 = Grain::unit("px").unwrap().pow(2).unwrap().div(&Grain::unit("tick").unwrap().pow(2).unwrap()).unwrap();
         assert_eq!(g1, g2);
         let a = Grain::parse("px*tick").unwrap();
         let b = Grain::parse("tick*px").unwrap();
@@ -435,5 +479,13 @@ mod tests {
         assert_eq!(empty[0], 0xe3);
         assert_eq!(empty[1], 0xb0);
         assert_eq!(empty[31], 0x55);
+        // Strict validation & O(log |p|) pow.
+        assert_eq!(Grain::unit("").unwrap_err().code, ErrorCode::NotCanonical);
+        assert_eq!(Grain::unit("1").unwrap_err().code, ErrorCode::NotCanonical);
+        assert_eq!(Grain::parse("-2*px").unwrap_err().code, ErrorCode::NotCanonical);
+        assert_eq!(Grain::parse("18446744073709551616").unwrap_err().code, ErrorCode::Overflow);
+        assert_eq!(Grain::one().pow(i32::MAX).unwrap(), Grain::one());
+        assert_eq!(Grain::unit("px").unwrap().pow(i32::MAX).unwrap().to_string(), format!("px^{}", i32::MAX));
+        assert_eq!(Grain::unit("px").unwrap().pow(i32::MIN).unwrap().to_string(), format!("px^{}", i32::MIN));
     }
 }

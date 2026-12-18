@@ -1,5 +1,5 @@
 //! `granum_check`: judge ONE suite claim (a single suite entry, JSON) with the
-//! `granum_kernel` v0.2 rules and print exactly one line of JSON.
+//! `granum_kernel` v0.2/v0.3 rules and print exactly one line of JSON.
 //!
 //! Usage: `granum_check [--suite wildberger|causal] [FILE|-]` (stdin when FILE is
 //! absent or `-`).
@@ -32,6 +32,9 @@ fn run() -> Out {
                 Some("causal") => half = Some(SuiteHalf::Causal),
                 other => return Out::new("format_error", format!("bad --suite value {other:?}; {USAGE}")),
             },
+            _ if a.starts_with('-') && a != "-" => {
+                return Out::new("format_error", format!("unknown option {a:?}; {USAGE}"));
+            }
             _ if file.is_none() => file = Some(a),
             _ => return Out::new("format_error", format!("unexpected argument {a:?}; {USAGE}")),
         }

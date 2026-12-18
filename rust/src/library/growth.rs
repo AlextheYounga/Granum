@@ -89,11 +89,14 @@ impl GrowState {
         n
     }
 
-    /// The reflexive relation `≤`.
+    /// The reflexive relation `≤`. Rejects self-loops in strict `pasts[y]` (`NotCanonical`).
     pub fn relation(&self) -> KResult<Rel> {
         let k = self.k();
         let mut r = Rel::identity(k);
         for (y, p) in self.pasts.iter().enumerate() {
+            if *p & bit(y) != 0 {
+                return err(ErrorCode::NotCanonical, format!("GrowState pasts[{y}] contains self-loop bit {y}"));
+            }
             for x in members(*p) {
                 r.insert(x, y)?;
             }
@@ -246,10 +249,23 @@ impl Process for Grow {
     }
 }
 
-/// All down-closed subsets (stems) of a state, in increasing mask order.
-pub fn stems(s: &GrowState) -> Vec<u64> {
+/// Maximum `k` for exhaustive stem enumeration (`2^k` subsets).
+pub const STEMS_CAP: usize = 20;
+
+/// Fallible enumeration of all down-closed subsets (stems) of a state, in increasing
+/// mask order (`k ≤ STEMS_CAP`, else `Overflow`).
+pub fn try_stems(s: &GrowState) -> KResult<Vec<u64>> {
     let k = s.k();
-    (0..bit(k)).filter(|&m| s.downclosed(m)).collect()
+    if k > STEMS_CAP {
+        return err(ErrorCode::Overflow, format!("stems: k = {k} exceeds cap {STEMS_CAP}"));
+    }
+    Ok((0..bit(k)).filter(|&m| s.downclosed(m)).collect())
+}
+
+/// All down-closed subsets (stems) of a state, in increasing mask order
+/// (returns empty when `k > STEMS_CAP`; prefer [`try_stems`] for checked caps).
+pub fn stems(s: &GrowState) -> Vec<u64> {
+    try_stems(s).unwrap_or_default()
 }
 
 /// Mask → sorted element list.
@@ -459,12 +475,25 @@ fn binom(n: u64, k: u64) -> KResult<Rat> {
     Ok(Rat::from_int(i128::try_from(crate::library::poly::binom(n, k)?).map_err(|_| crate::kernel::error::overflow("binom"))?))
 }
 
-fn rpow(x: Rat, e: u64) -> KResult<Rat> {
-    (0..e).try_fold(Rat::ONE, |a, _| a.mul(x))
+fn rpow(mut x: Rat, mut e: u64) -> KResult<Rat> {
+    let mut acc = Rat::ONE;
+    while e > 0 {
+        if e & 1 == 1 {
+            acc = acc.mul(x)?;
+        }
+        e >>= 1;
+        if e > 0 {
+            x = x.mul(x)?;
+        }
+    }
+    Ok(acc)
 }
 
 /// RS99 `λ(ϖ, m) = Σ_{l=m}^{ϖ} C(ϖ−m, l−m) t_l`.
 pub fn csg_lambda(t: &[Rat], varpi: u64, m: u64) -> KResult<Rat> {
+    if m > varpi {
+        return err(ErrorCode::WidthMismatch, format!("csg_lambda: m = {m} > varpi = {varpi}"));
+    }
     let mut s = Rat::ZERO;
     for l in m..=varpi {
         let tl = t.get(usize::try_from(l).unwrap_or(usize::MAX)).copied().unwrap_or(Rat::ZERO);
@@ -477,6 +506,9 @@ pub fn csg_lambda(t: &[Rat], varpi: u64, m: u64) -> KResult<Rat> {
 /// and `m` maximal stem elements. Percolation: `p^m q^(k−ϖ)` (RS99 eq. 6);
 /// CSG: `λ(ϖ,m)/λ(k,0)` (eq. 12); a zero normaliser is `DivisionByZero`.
 pub fn transition(d: &Dynamics, k: u64, varpi: u64, m: u64) -> KResult<Rat> {
+    if m > varpi || varpi > k {
+        return err(ErrorCode::WidthMismatch, format!("transition: invalid (k={k}, varpi={varpi}, m={m})"));
+    }
     match d {
         Dynamics::Percolation(p) => rpow(*p, m)?.mul(rpow(Rat::ONE.sub(*p)?, k.saturating_sub(varpi))?),
         Dynamics::Csg(t) => {
@@ -487,13 +519,17 @@ pub fn transition(d: &Dynamics, k: u64, varpi: u64, m: u64) -> KResult<Rat> {
     }
 }
 
-/// All naturally labelled `n`-causets with their growth probability.
+/// All naturally labelled `n`-causets with their growth probability (`n ≤ 8`;
+/// beyond is `Overflow` as a declared enumeration cap, matching [`natural_causets`]).
 pub fn measure(d: &Dynamics, n: usize) -> KResult<Vec<(GrowState, Rat)>> {
+    if n > 8 {
+        return err(ErrorCode::Overflow, format!("measure: n = {n} exceeds the cap 8"));
+    }
     let mut level = vec![(GrowState::empty(), Rat::ONE)];
     for _ in 0..n {
         let mut next = Vec::new();
         for (s, pr) in &level {
-            for st in stems(s) {
+            for st in try_stems(s)? {
                 let m = u64::from(maximal_in(&s.pasts, st).count_ones());
                 let w = transition(d, s.k() as u64, u64::from(st.count_ones()), m)?;
                 let mut t = s.clone();

@@ -258,15 +258,20 @@ mod tests {
 
     #[test]
     fn centre_half_width_and_estimator_only() {
+        use crate::kernel::estimate::EstimatorBound;
         // half_width_sq declared: centre 1/2, h = 1/10
-        let b = Bound::Estimator { name: "t", value: r(1, 4), cert: Some(RegCert::new(r(1, 100))) };
+        let b = Bound::Estimator(EstimatorBound::new(
+            "t",
+            r(1, 4),
+            Some(RegCert::new("t", vec![r(1, 4)], Some(20), r(1, 4), r(1, 100))),
+        ));
         let e = Span::of_est(&Est::new(r(1, 2), 20, b, "mm").unwrap()).unwrap();
         assert_eq!(le(&x(2, 5), &e).unwrap(), True);
         assert_eq!(le(&x(9, 20), &e).unwrap(), Undetermined);
         assert_eq!(lt(&e, &x(3, 5)).unwrap(), Undetermined); // touches 0.6
         assert_eq!(lt(&e, &x(7, 10)).unwrap(), True);
         // estimator-only (bernoulli variance) is not a bound
-        let v = Bound::Estimator { name: "bernoulli", value: r(2236, 9025), cert: None };
+        let v = Bound::Estimator(EstimatorBound::new("bernoulli", r(2236, 9025), None));
         let ve = Est::new(r(52, 95), 20, v, "mm").unwrap();
         assert_eq!(Span::of_est(&ve).unwrap_err().code, ErrorCode::EstimateAsExact(None));
     }

@@ -245,12 +245,14 @@ fn round4_regressions_liveness_schema_float_format_and_rat_frac() {
     use granum_kernel::kernel::measure::{axis, Pt};
     use granum_kernel::{ErrorCode, Grain, Rat, SiteId, Z};
 
-    // 1. Rat::frac checks kind before grain (§4.2).
-    let a = Pt::new(SiteId::HOMOGENEOUS, vec![Z::new(0, 16, Grain::unit("px")).unwrap()]).unwrap();
-    let b = Pt::new(SiteId::HOMOGENEOUS, vec![Z::new(5, 16, Grain::unit("px")).unwrap()]).unwrap();
+    // 1. Rat::frac checks global v0.3 precedence: site -> kind -> grain.
+    let a = Pt::new(SiteId::HOMOGENEOUS, vec![Z::new(0, 16, Grain::unit("px").unwrap()).unwrap()]).unwrap();
+    let b = Pt::new(SiteId::HOMOGENEOUS, vec![Z::new(5, 16, Grain::unit("px").unwrap()).unwrap()]).unwrap();
     let z = axis(0, &a, &b).unwrap();
     let e = Rat::frac(&z).unwrap_err();
-    assert_eq!(e.code, ErrorCode::KindMismatch);
+    assert_eq!(e.code, ErrorCode::UndeclaredSymmetry);
+    let g_only = Z::new(5, 16, Grain::unit("px").unwrap()).unwrap();
+    assert_eq!(Rat::frac(&g_only).unwrap_err().code, ErrorCode::GrainMismatch);
 
     // 2. Missing required JSON keys return format_error (exit 2), not internal_error (exit 4).
     let o1 = judge_claim_text(r#"{"id":"X","kind":"exact"}"#, None);

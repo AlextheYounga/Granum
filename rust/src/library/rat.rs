@@ -170,8 +170,12 @@ impl Rat {
         NonZero::new(self)
     }
 
-    /// `frac(a)`: promote a dimensionless kernel integer (grain must be `1`, kind must be `None`).
+    /// `frac(a)`: promote a dimensionless, site-free kernel integer
+    /// (site must be `None`, kind must be `Kind::None`, grain must be `1`).
     pub fn frac(a: &Z) -> KResult<Rat> {
+        if let Some(s) = a.site() {
+            return err(ErrorCode::UndeclaredSymmetry, format!("frac of site-anchored value at {s}: Rat is unanchored"));
+        }
         if a.kind() != crate::Kind::None {
             return err(ErrorCode::KindMismatch, format!("frac of kind {:?}: Rat requires Kind::None", a.kind()));
         }
@@ -277,7 +281,9 @@ pub fn bernoulli(r: Rat) -> KResult<crate::kernel::estimate::Bound<Rat>> {
     if r < Rat::ZERO || r > Rat::ONE {
         return err(ErrorCode::NotInGrain, format!("probability {r} outside [0,1]"));
     }
-    Ok(crate::kernel::estimate::Bound::Estimator { name: "bernoulli", value: r.mul(Rat::ONE.sub(r)?)?, cert: None })
+    Ok(crate::kernel::estimate::Bound::Estimator(
+        crate::kernel::estimate::EstimatorBound::new("bernoulli", r.mul(Rat::ONE.sub(r)?)?, None),
+    ))
 }
 
 impl From<i64> for Rat {
@@ -319,7 +325,7 @@ mod tests {
         assert!(Rat::ZERO.nz().is_none());
         assert_eq!(Rat::recip(&r(-3, 7).nz().unwrap()).unwrap(), r(-7, 3));
         assert_eq!(Rat::frac(&Z::lit(5).unwrap()).unwrap(), Rat::from_int(5));
-        let px = crate::kernel::grain::Grain::unit("px");
+        let px = crate::kernel::grain::Grain::unit("px").unwrap();
         assert_eq!(Rat::frac(&Z::lit_in(5, px).unwrap()).unwrap_err().code, ErrorCode::GrainMismatch);
         assert_eq!(r(1, 6).add(r(1, 3)).unwrap().add(r(1, 2)).unwrap(), Rat::ONE);
     }
@@ -361,7 +367,7 @@ mod tests {
         assert_eq!(r(7, 1).cmp(&Rat::from_int(7)), Ordering::Equal);
         assert_eq!(format!("{} {}", r(-3, 6), Rat::from_int(4)), "-1/2 4");
         let b = bernoulli(r(52, 95)).unwrap();
-        assert!(matches!(b, crate::kernel::estimate::Bound::Estimator { name: "bernoulli", value, .. } if value == r(2236, 9025)));
+        assert!(matches!(b, crate::kernel::estimate::Bound::Estimator(ref eb) if eb.name() == "bernoulli" && *eb.value() == r(2236, 9025)));
         assert_eq!(bernoulli(r(3, 2)).unwrap_err().code, ErrorCode::NotInGrain);
     }
 }

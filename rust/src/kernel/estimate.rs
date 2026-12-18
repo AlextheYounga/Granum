@@ -29,6 +29,17 @@
 //! needs_exact(Est::exact(Rat::ONE)); // error: expected Rat, found Est<Rat>
 //! ```
 //!
+//! ```compile_fail
+//! use granum_kernel::{EstimatorBound, Rat};
+//! let _ = EstimatorBound::new("forged", vec![], Rat::ZERO); // error: private constructor
+//! ```
+//!
+//! ```compile_fail
+//! use granum_kernel::{Est, Rat};
+//! let e = Est::exact(Rat::ONE);
+//! let _ = e.le_exact(&Rat::ONE); // error: private method (comparisons go through estcmp)
+//! ```
+//!
 //! * `exact(x)` (n = 1, spread 0, rule "exact") is the only exact → estimate bridge.
 //! * Comparisons return `Est<bool>`.
 //! * The only way back out is [`Est::declassify_for_report`], an explicit,
@@ -104,21 +115,78 @@ impl Tri {
 
 /// A certified squared half-width that only the estimator registry
 /// (`library::estreg`) can create (ADDENDUM A4.3: a bound written in a claim is
-/// not a certificate). Sealed: no public constructor.
+/// not a certificate). Bound to `(name, params, n, value, h2)` and sealed: no
+/// public constructor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegCert<T> {
+    name: &'static str,
+    params: Vec<T>,
+    n: Option<u64>,
+    value: T,
     h2: T,
 }
 
 impl<T> RegCert<T> {
     /// Registry-only constructor (h² already converted exactly and checked ≥ 0).
-    pub(crate) fn new(h2: T) -> Self {
-        RegCert { h2 }
+    pub(crate) fn new(name: &'static str, params: Vec<T>, n: Option<u64>, value: T, h2: T) -> Self {
+        RegCert { name, params, n, value, h2 }
+    }
+
+    /// Estimator name this certificate was issued for.
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// Positional parameter values used to derive this certificate.
+    pub fn params(&self) -> &[T] {
+        &self.params
+    }
+
+    /// Optional bound sample count `n` (when `Some(k)`, verified against `Est::n`).
+    pub fn n(&self) -> Option<u64> {
+        self.n
+    }
+
+    /// The estimator value computed at `(name, params)`.
+    pub fn value(&self) -> &T {
+        &self.value
     }
 
     /// The certified squared half-width h².
     pub fn half_width_sq(&self) -> &T {
         &self.h2
+    }
+}
+
+/// Sealed estimator-derived bound. External callers cannot forge or transplant a
+/// [`RegCert`] onto an arbitrary estimator name or value; instances are constructed
+/// solely by `library::estreg` (or crate-internal helpers).
+#[derive(Debug, Clone)]
+pub struct EstimatorBound<T> {
+    name: &'static str,
+    value: T,
+    cert: Option<RegCert<T>>,
+}
+
+impl<T> EstimatorBound<T> {
+    /// Crate-internal constructor (only `estreg` / `rat::bernoulli`).
+    pub(crate) fn new(name: &'static str, value: T, cert: Option<RegCert<T>>) -> Self {
+        EstimatorBound { name, value, cert }
+    }
+
+    /// Estimator name, e.g. `"bernoulli"`.
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The estimator's value (e.g. a variance bound).
+    pub fn value(&self) -> &T {
+        &self.value
+    }
+
+    /// Registry-certified squared half-width (`None` when uncertified).
+    pub fn cert(&self) -> Option<&RegCert<T>> {
+        self.cert.as_ref()
     }
 }
 
@@ -132,19 +200,10 @@ pub enum Bound<T> {
         /// Upper end.
         hi: T,
     },
-    /// A declared estimator and the (non-negative) value it produced. The value
-    /// (e.g. bernoulli's variance r(1−r)) is **not** a bound; only a registry
-    /// certificate ([`RegCert`], from the estimator's registry entry: its
-    /// `half_width` or `half_width_sq`, squared half-width around the value)
-    /// certifies a span for comparisons.
-    Estimator {
-        /// Estimator name, e.g. `"bernoulli"`.
-        name: &'static str,
-        /// The estimator's value (e.g. a variance bound).
-        value: T,
-        /// Registry-certified squared half-width (None: uncertified).
-        cert: Option<RegCert<T>>,
-    },
+    /// A registry-sealed estimator bound. Its value (e.g. bernoulli's variance
+    /// `r(1 − r)`) is **not** a bound; only a registry certificate ([`RegCert`])
+    /// bound to the same `(name, value, n)` certifies a span for comparisons.
+    Estimator(EstimatorBound<T>),
 }
 
 /// An estimate `Est[τ] = { value, n, bound, rule }`. The bound's value type `B`
@@ -158,7 +217,7 @@ pub struct Est<T, B = T> {
     rule: &'static str,
 }
 
-fn check_bound<T: EstValue>(value: &T, bound: &Bound<T>) -> KResult<()> {
+fn check_bound<T: EstValue>(value: &T, n: u64, bound: &Bound<T>) -> KResult<()> {
     match bound {
         Bound::Interval { lo, hi } => {
             if !lo.est_le(hi)? {
@@ -168,12 +227,23 @@ fn check_bound<T: EstValue>(value: &T, bound: &Bound<T>) -> KResult<()> {
                 return cert_err(CertDetail::EstBound, "declared interval does not contain the value");
             }
         }
-        Bound::Estimator { value: v, cert, .. } => {
-            if !v.est_nonneg() {
+        Bound::Estimator(eb) => {
+            if !eb.value.est_nonneg() {
                 return cert_err(CertDetail::EstBound, "estimator value must be ≥ 0");
             }
-            if cert.as_ref().is_some_and(|c| !c.h2.est_nonneg()) {
-                return cert_err(CertDetail::EstBound, "half_width_sq must be ≥ 0");
+            if let Some(c) = &eb.cert {
+                if !c.h2.est_nonneg() {
+                    return cert_err(CertDetail::EstBound, "half_width_sq must be ≥ 0");
+                }
+                if c.name != eb.name {
+                    return cert_err(CertDetail::EstBound, "RegCert estimator name mismatch");
+                }
+                if !(eb.value.est_le(&c.value)? && c.value.est_le(&eb.value)?) {
+                    return cert_err(CertDetail::EstBound, "RegCert estimator value mismatch");
+                }
+                if c.n.is_some_and(|cn| cn != n) {
+                    return cert_err(CertDetail::EstBound, "RegCert sample count n mismatch");
+                }
             }
         }
     }
@@ -187,7 +257,7 @@ impl<T: EstValue> Est<T> {
         if n == 0 {
             return err(ErrorCode::NotInGrain, "estimate sample count must be a Count ≥ 1");
         }
-        check_bound(&value, &bound)?;
+        check_bound(&value, n, &bound)?;
         let n = N::count(u128::from(n), count_width(u128::from(n)))?;
         Ok(Est { value, n, bound, rule })
     }
@@ -206,13 +276,15 @@ impl<T: EstValue> Est<T> {
         Est { value: x.clone(), n: N::one_count(), bound: Bound::Interval { lo: x.clone(), hi: x }, rule: "exact" }
     }
 
-    /// `est ≤ x` as an `Est[Bool]` carrying the same `n`, bound and rule.
-    pub fn le_exact(&self, x: &T) -> KResult<Est<bool, T>> {
+    /// Legacy v0.1/v0.1.1 point comparison `est ≤ x` (crate-internal only; v0.2+
+    /// comparisons MUST use `library::estcmp` over certified spans).
+    pub(crate) fn le_exact(&self, x: &T) -> KResult<Est<bool, T>> {
         Ok(self.judge(self.value.est_le(x)?))
     }
 
-    /// `x ≤ est` as an `Est[Bool]`.
-    pub fn ge_exact(&self, x: &T) -> KResult<Est<bool, T>> {
+    /// Legacy v0.1/v0.1.1 point comparison `x ≤ est` (crate-internal only; v0.2+
+    /// comparisons MUST use `library::estcmp` over certified spans).
+    pub(crate) fn ge_exact(&self, x: &T) -> KResult<Est<bool, T>> {
         Ok(self.judge(x.est_le(&self.value)?))
     }
 
@@ -223,11 +295,16 @@ impl<T: EstValue> Est<T> {
     pub fn span(&self) -> KResult<SpanOf<'_, T>> {
         match &self.bound {
             Bound::Interval { lo, hi } => Ok(SpanOf::Interval { lo, hi }),
-            Bound::Estimator { cert: Some(c), .. } => Ok(SpanOf::Centre { c: &self.value, h2: &c.h2 }),
-            Bound::Estimator { name, .. } => err(
-                ErrorCode::EstimateAsExact(None),
-                format!("estimator '{name}': its registry entry declares no certified half-width (its value is not a bound)"),
-            ),
+            Bound::Estimator(eb) => match &eb.cert {
+                Some(c) => Ok(SpanOf::Centre { c: &self.value, h2: &c.h2 }),
+                None => err(
+                    ErrorCode::EstimateAsExact(None),
+                    format!(
+                        "estimator '{}': its registry entry declares no certified half-width (its value is not a bound)",
+                        eb.name
+                    ),
+                ),
+            },
         }
     }
 
@@ -271,7 +348,7 @@ mod tests {
 
     #[test]
     fn estimates_need_declared_bounds() {
-        let b = Bound::Estimator { name: "bernoulli", value: r(2236, 9025), cert: None };
+        let b = Bound::Estimator(EstimatorBound::new("bernoulli", r(2236, 9025), None));
         let e = Est::new(r(52, 95), 20, b, "myrheim-meyer").unwrap();
         assert_eq!((e.n().value(), e.rule()), (20, "myrheim-meyer"));
         assert!(!*e.le_exact(&r(1, 2)).unwrap().declassify_for_report());
@@ -283,7 +360,7 @@ mod tests {
         assert_eq!(bad.unwrap_err().code, est_bound);
         let inverted = Est::new(Rat::ONE, 3, Bound::Interval { lo: Rat::from_int(2), hi: Rat::ZERO }, "m");
         assert_eq!(inverted.unwrap_err().code, est_bound);
-        let neg = Est::new(Rat::ONE, 3, Bound::Estimator { name: "x", value: Rat::from_int(-1), cert: None }, "m");
+        let neg = Est::new(Rat::ONE, 3, Bound::Estimator(EstimatorBound::new("x", Rat::from_int(-1), None)), "m");
         assert_eq!(neg.unwrap_err().code, est_bound);
         let undeclared = Est::from_parts(Rat::ONE, 3, None, "m");
         assert_eq!(undeclared.unwrap_err().code, ErrorCode::UndeclaredBound);

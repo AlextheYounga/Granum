@@ -28,7 +28,7 @@ pub mod library;
 pub use format::FormatError;
 pub use kernel::bigint::BigInt;
 pub use kernel::error::{CertDetail, ErrorCode, EstDetail, KResult, KernelError};
-pub use kernel::estimate::{Bound, Est, EstCmp, RegCert, Tri};
+pub use kernel::estimate::{Bound, Est, EstCmp, EstimatorBound, RegCert, Tri};
 pub use kernel::finset::{Elem, Fin, Set};
 pub use kernel::fp::{Field, Fp};
 pub use kernel::grain::{FormId, Grain, Kind, SiteId};

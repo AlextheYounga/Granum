@@ -1,5 +1,5 @@
 //! Suite-format errors (spec v0.1 §4.1): a malformed claim is refused before any
-//! checking. This is a separate class from the 23 kernel [`ErrorCode`]s — a
+//! checking. This is a separate class from the 25 kernel [`ErrorCode`]s — a
 //! format error is never a kernel verdict and never a pass.
 //!
 //! [`ErrorCode`]: crate::ErrorCode

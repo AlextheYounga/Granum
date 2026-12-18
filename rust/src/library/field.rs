@@ -12,7 +12,7 @@ use super::rat::Rat;
 /// An exact field with checked operations.
 pub trait ExactField: Clone + IsZero {
     /// Context needed to build constants (e.g. the modulus for `F[p]`).
-    type Ctx: Clone;
+    type Ctx: Clone + PartialEq;
     /// The context of this element.
     fn ctx(&self) -> Self::Ctx;
     /// The integer `n` in this field (reduced mod p for `F[p]`; range-checked
@@ -30,6 +30,10 @@ pub trait ExactField: Clone + IsZero {
     fn div(&self, d: &NonZero<Self>) -> KResult<Self>;
     /// Exact equality of canonical forms.
     fn eq_exact(&self, o: &Self) -> bool;
+    /// True iff this constant is a unit (invertible) modulo `m` (used for `NzDomain::ZMod(m)`).
+    fn is_unit_mod(&self, _m: u64) -> bool {
+        false
+    }
 }
 
 impl ExactField for Rat {
@@ -55,6 +59,14 @@ impl ExactField for Rat {
     }
     fn eq_exact(&self, o: &Rat) -> bool {
         self == o
+    }
+    fn is_unit_mod(&self, m: u64) -> bool {
+        if m < 2 || self.is_zero() {
+            return false;
+        }
+        let mb = crate::kernel::bigint::BigInt::from_u128(u128::from(m));
+        crate::kernel::bigint::BigInt::gcd(self.num_big(), mb).is_one()
+            && crate::kernel::bigint::BigInt::gcd(self.den_big(), mb).is_one()
     }
 }
 
@@ -83,5 +95,8 @@ impl ExactField for Fp {
     }
     fn eq_exact(&self, o: &Fp) -> bool {
         self == o
+    }
+    fn is_unit_mod(&self, m: u64) -> bool {
+        m >= 2 && m == self.field().p() && !self.is_zero()
     }
 }

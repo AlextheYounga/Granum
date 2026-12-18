@@ -301,6 +301,9 @@ fn check_partition(p: &Order, parts: &[Vec<usize>], chain: bool) -> KResult<usiz
         return cert_err(tag, "not a partition of Fin[n]");
     }
     for part in parts {
+        if part.is_empty() {
+            return cert_err(tag, "partition contains an empty block");
+        }
         for &a in part {
             for &b in part {
                 if a == b {
@@ -331,6 +334,9 @@ pub fn max_antichains(p: &Order) -> KResult<Vec<Vec<usize>>> {
     let n = p.n();
     if n > SUBSET_CAP {
         return err(ErrorCode::Overflow, format!("max_antichains: n = {n} exceeds the cap {SUBSET_CAP}"));
+    }
+    if n == 0 {
+        return Ok(vec![vec![]]);
     }
     let incomparable = |a: usize, b: usize| !lt(p, a, b) && !lt(p, b, a);
     let size = 1usize.checked_shl(u32::try_from(n).unwrap_or(0)).unwrap_or(0);

@@ -13,7 +13,7 @@
 //! r(1−r) is a variance, not a bound.
 
 use crate::kernel::error::{cert_err, err, CertDetail, ErrorCode, KResult};
-use crate::kernel::estimate::{Bound, RegCert};
+use crate::kernel::estimate::{Bound, EstimatorBound, RegCert};
 use crate::library::rat::{self, Rat};
 
 /// A parameter function of an entry (positional, in [`Entry::params`] order).
@@ -63,6 +63,16 @@ impl Entry {
     /// A wrong parameter count is `NotInGrain`; a negative half-width is
     /// `CertificateInvalid[est-bound]`.
     pub fn bound(&self, args: &[Rat]) -> KResult<Bound<Rat>> {
+        self.build_bound(args, None)
+    }
+
+    /// The bound this entry gives for `(args, n)`, binding the sample count `n`
+    /// inside any certified [`RegCert`].
+    pub fn bound_for_n(&self, args: &[Rat], n: u64) -> KResult<Bound<Rat>> {
+        self.build_bound(args, Some(n))
+    }
+
+    fn build_bound(&self, args: &[Rat], n: Option<u64>) -> KResult<Bound<Rat>> {
         if args.len() != self.params.len() {
             return err(ErrorCode::NotInGrain, format!("estimator '{}' takes params {:?}", self.name, self.params));
         }
@@ -74,23 +84,23 @@ impl Entry {
                 if h < Rat::ZERO {
                     return cert_err(CertDetail::EstBound, "registry half_width must be ≥ 0");
                 }
-                Some(RegCert::new(h.mul(h)?))
+                Some(RegCert::new(self.name, args.to_vec(), n, value, h.mul(h)?))
             }
             HalfWidthDecl::HalfWidthSq(f) => {
                 let h2 = f(args)?;
                 if h2 < Rat::ZERO {
                     return cert_err(CertDetail::EstBound, "registry half_width_sq must be ≥ 0");
                 }
-                Some(RegCert::new(h2))
+                Some(RegCert::new(self.name, args.to_vec(), n, value, h2))
             }
         };
-        Ok(Bound::Estimator { name: self.name, value, cert })
+        Ok(Bound::Estimator(EstimatorBound::new(self.name, value, cert)))
     }
 }
 
 fn bernoulli_value(a: &[Rat]) -> KResult<Rat> {
     match rat::bernoulli(a.first().copied().unwrap_or(Rat::ZERO))? {
-        Bound::Estimator { value, .. } => Ok(value),
+        Bound::Estimator(eb) => Ok(*eb.value()),
         Bound::Interval { .. } => err(ErrorCode::NotInGrain, "bernoulli"),
     }
 }
@@ -130,7 +140,7 @@ mod tests {
         assert!(!e.certified());
         assert_eq!(e.params(), &["r"]);
         let b = e.bound(&[r(52, 95)]).unwrap();
-        assert!(matches!(&b, Bound::Estimator { value, cert: None, .. } if *value == r(2236, 9025)));
+        assert!(matches!(&b, Bound::Estimator(eb) if *eb.value() == r(2236, 9025) && eb.cert().is_none()));
         let est = Est::new(r(52, 95), 20, b, "myrheim-meyer").unwrap();
         let x = Span::of_est(&est).unwrap_err();
         assert_eq!(x.code, ErrorCode::EstimateAsExact(None));

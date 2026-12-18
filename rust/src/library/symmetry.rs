@@ -29,7 +29,22 @@ fn f2(f: &Form, i: usize, j: usize) -> Rat {
 /// A kinded, grain-typed, site-anchored rational (`src/library/` counterpart to `Z`).
 /// Keeps bare [`Rat`] fast and `Copy` while enforcing `s_b + s_r -> KindMismatch`
 /// and cross-site `UndeclaredSymmetry` at runtime.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+///
+/// No `PartialEq` is derived: equality is fallible via [`QtyRat::eq_value`]
+/// (checking site -> kind -> grain), and construction is crate-internal so kinds
+/// and site anchors are earned only through sealed operations:
+///
+/// ```compile_fail
+/// use granum_kernel::library::symmetry::QtyRat;
+/// use granum_kernel::{Grain, Kind, Rat};
+/// let _ = QtyRat::new(Rat::ONE, Grain::ONE, Kind::Pure, None); // error: private
+/// ```
+///
+/// ```compile_fail
+/// use granum_kernel::library::symmetry::QtyRat;
+/// fn eq_check(a: &QtyRat, b: &QtyRat) -> bool { a == b } // error: no PartialEq
+/// ```
+#[derive(Debug, Clone, Hash)]
 pub struct QtyRat {
     val: Rat,
     grain: Grain,
@@ -38,8 +53,8 @@ pub struct QtyRat {
 }
 
 impl QtyRat {
-    /// Construct a `QtyRat`.
-    pub fn new(val: Rat, grain: Grain, kind: Kind, site: Option<SiteId>) -> Self {
+    /// Construct a `QtyRat` (crate-internal: external callers earn kinds/sites via sealed ops).
+    pub(crate) fn new(val: Rat, grain: Grain, kind: Kind, site: Option<SiteId>) -> Self {
         QtyRat { val, grain, kind, site }
     }
 
@@ -545,6 +560,18 @@ impl SymCert {
         let mut lcm_all = BigInt::ONE;
 
         for (idx, g) in generators.iter().enumerate() {
+            if g.rows() != form.dim() || g.cols() != form.dim() {
+                return cert_err(
+                    CertDetail::SymForm,
+                    format!(
+                        "generator {idx} has shape {}x{}, expected {}x{}",
+                        g.rows(),
+                        g.cols(),
+                        form.dim(),
+                        form.dim()
+                    ),
+                );
+            }
             let d = g.det()?;
             if d.is_zero() {
                 return cert_err(CertDetail::SymForm, format!("generator {idx} is singular (det = 0)"));
@@ -675,6 +702,7 @@ pub struct TransportCert {
     edges: Vec<TransportEdge>,
     total_map: GrainMatrix,
     from_form: FormId,
+    from_grain: Grain,
     to_form: FormId,
     to_grain: Grain,
 }
@@ -705,6 +733,21 @@ impl TransportCert {
             let s_to = space.site(edge.to).map_err(|e| {
                 crate::kernel::error::KernelError::new(ErrorCode::CertificateInvalid(CertDetail::SymTransport), e.detail)
             })?;
+            if edge.map.rows() != s_to.form().dim()
+                || edge.map.cols() != s_from.form().dim()
+                || edge.map.rows() != edge.map.cols()
+            {
+                return cert_err(
+                    CertDetail::SymTransport,
+                    format!(
+                        "transport edge {idx} shape {}x{} incompatible with square isometry {} -> {}",
+                        edge.map.rows(),
+                        edge.map.cols(),
+                        s_from.form().dim(),
+                        s_to.form().dim()
+                    ),
+                );
+            }
             if edge.map.det()?.is_zero() {
                 return cert_err(CertDetail::SymTransport, format!("transport edge {idx} is singular"));
             }
@@ -721,7 +764,9 @@ impl TransportCert {
 
         let from_site = first_edge.from;
         let to_site = edges.last().map_or(first_edge.to, |e| e.to);
-        let from_form = space.site(from_site)?.form().id();
+        let from_spec = space.site(from_site)?;
+        let from_form = from_spec.form().id();
+        let from_grain = from_spec.form().target_grain().clone();
         let to_spec = space.site(to_site)?;
         let to_form = to_spec.form().id();
         let to_grain = to_spec.form().target_grain().clone();
@@ -729,7 +774,7 @@ impl TransportCert {
             crate::kernel::error::KernelError::new(ErrorCode::CertificateInvalid(CertDetail::SymTransport), "empty path")
         })?;
 
-        Ok(TransportCert { path, edges, total_map, from_form, to_form, to_grain })
+        Ok(TransportCert { path, edges, total_map, from_form, from_grain, to_form, to_grain })
     }
 
     /// Start site `p_0`.
@@ -754,6 +799,7 @@ impl TransportCert {
     }
 
     /// Transport a quadrance `Kind::Quad(from_form)` at `from()` to `Kind::Quad(to_form)` at `to()`.
+    /// Checks global precedence: site (`UndeclaredSymmetry`) -> kind (`KindMismatch`) -> grain (`GrainMismatch`).
     pub fn transport_quad(&self, q: &Z) -> KResult<Z> {
         if q.site() != Some(self.from()) {
             return err(
@@ -765,6 +811,16 @@ impl TransportCert {
             return err(
                 ErrorCode::KindMismatch,
                 format!("transport_quad: expected Quad({}), got {:?}", self.from_form, q.kind()),
+            );
+        }
+        if q.grain() != &self.from_grain {
+            return err(
+                ErrorCode::GrainMismatch,
+                format!(
+                    "transport_quad: expected quadrance grain {}, got {}",
+                    self.from_grain,
+                    q.grain()
+                ),
             );
         }
         Ok(q.clone().retag_site_and_form(Some(self.to()), Kind::Quad(self.to_form), self.to_grain.clone()))
@@ -797,27 +853,47 @@ pub mod presets {
 
     /// Blue (Euclidean) preset `diag(1, 1)` at uniform grain `u`.
     pub fn blue(u: Grain) -> KResult<Form> {
+        blue_tagged(u, None)
+    }
+
+    /// Blue preset with optional nominal tag.
+    pub fn blue_tagged(u: Grain, tag: Option<String>) -> KResult<Form> {
         let u2 = u.mul(&u)?;
-        Form::new(None, vec![u.clone(), u], u2, vec![vec![z1(1)?, z1(0)?], vec![z1(0)?, z1(1)?]])
+        Form::new(tag, vec![u.clone(), u], u2, vec![vec![z1(1)?, z1(0)?], vec![z1(0)?, z1(1)?]])
     }
 
     /// Red (relativistic) preset `diag(1, -1)` at uniform grain `u`.
     pub fn red(u: Grain) -> KResult<Form> {
+        red_tagged(u, None)
+    }
+
+    /// Red preset with optional nominal tag.
+    pub fn red_tagged(u: Grain, tag: Option<String>) -> KResult<Form> {
         let u2 = u.mul(&u)?;
-        Form::new(None, vec![u.clone(), u], u2, vec![vec![z1(1)?, z1(0)?], vec![z1(0)?, z1(-1)?]])
+        Form::new(tag, vec![u.clone(), u], u2, vec![vec![z1(1)?, z1(0)?], vec![z1(0)?, z1(-1)?]])
     }
 
     /// Green preset `[[0, 1], [1, 0]]` at uniform grain `u`.
     pub fn green(u: Grain) -> KResult<Form> {
+        green_tagged(u, None)
+    }
+
+    /// Green preset with optional nominal tag.
+    pub fn green_tagged(u: Grain, tag: Option<String>) -> KResult<Form> {
         let u2 = u.mul(&u)?;
-        Form::new(None, vec![u.clone(), u], u2, vec![vec![z1(0)?, z1(1)?], vec![z1(1)?, z1(0)?]])
+        Form::new(tag, vec![u.clone(), u], u2, vec![vec![z1(0)?, z1(1)?], vec![z1(1)?, z1(0)?]])
     }
 
     /// Hyperbolic 3D preset `diag(1, 1, -1)` at uniform grain `u`.
     pub fn hyperbolic(u: Grain) -> KResult<Form> {
+        hyperbolic_tagged(u, None)
+    }
+
+    /// Hyperbolic 3D preset with optional nominal tag.
+    pub fn hyperbolic_tagged(u: Grain, tag: Option<String>) -> KResult<Form> {
         let u2 = u.mul(&u)?;
         Form::new(
-            None,
+            tag,
             vec![u.clone(), u.clone(), u],
             u2,
             vec![
@@ -830,8 +906,13 @@ pub mod presets {
 
     /// Hexagonal lattice preset `[[2, 1], [1, 2]]` at uniform grain `u`.
     pub fn hexagonal(u: Grain) -> KResult<Form> {
+        hexagonal_tagged(u, None)
+    }
+
+    /// Hexagonal lattice preset with optional nominal tag.
+    pub fn hexagonal_tagged(u: Grain, tag: Option<String>) -> KResult<Form> {
         let u2 = u.mul(&u)?;
-        Form::new(None, vec![u.clone(), u], u2, vec![vec![z1(2)?, z1(1)?], vec![z1(1)?, z1(2)?]])
+        Form::new(tag, vec![u.clone(), u], u2, vec![vec![z1(2)?, z1(1)?], vec![z1(1)?, z1(2)?]])
     }
 
     /// Dimensionless spread `1 - dot(u, v)^2 / (dot(u, u) * dot(v, v))` -> [`QtyRat`]
@@ -869,10 +950,10 @@ mod tests {
     use super::*;
 
     fn px() -> Grain {
-        Grain::unit("px")
+        Grain::unit("px").unwrap()
     }
     fn tick() -> Grain {
-        Grain::unit("tick")
+        Grain::unit("tick").unwrap()
     }
 
     #[test]

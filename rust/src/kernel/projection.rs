@@ -5,6 +5,8 @@
 //! either **recoverably** (retaining exact fibers `π⁻¹(c)`) or **explicitly lossy**
 //! (recording what distinction was dropped).
 
+use std::collections::BTreeSet;
+
 use super::error::{err, ErrorCode, KResult};
 use super::finset::index_err;
 use super::multiset::MSet;
@@ -18,7 +20,17 @@ pub struct Plurality {
 
 impl Plurality {
     /// Construct a finite plurality of distinct labeled states.
+    /// Rejects empty/whitespace labels and duplicate labels (`NotCanonical`).
     pub fn new(labels: Vec<String>) -> KResult<Plurality> {
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        for (i, label) in labels.iter().enumerate() {
+            if label.trim().is_empty() {
+                return err(ErrorCode::NotCanonical, format!("plurality label[{i}] must be non-empty"));
+            }
+            if !seen.insert(label.as_str()) {
+                return err(ErrorCode::NotCanonical, format!("duplicate plurality label '{label}'"));
+            }
+        }
         Ok(Plurality { labels })
     }
 
@@ -166,6 +178,24 @@ impl Projection {
         seen.into_iter().all(|b| b)
     }
 
+    /// Apply `π` to a [`Plurality`], grouping its distinct labels into macro-class fibers.
+    /// Fails with `WidthMismatch` if `plurality.len() != self.domain()`.
+    pub fn apply_to<'a>(&self, plurality: &'a Plurality) -> KResult<Vec<Vec<&'a str>>> {
+        if plurality.len() != self.domain {
+            return err(
+                ErrorCode::WidthMismatch,
+                format!("projection domain {} != plurality size {}", self.domain, plurality.len()),
+            );
+        }
+        let mut classes: Vec<Vec<&'a str>> = vec![Vec::new(); self.codomain];
+        for (label, &c) in plurality.labels().iter().zip(&self.map) {
+            if let Some(bucket) = classes.get_mut(c) {
+                bucket.push(label.as_str());
+            }
+        }
+        Ok(classes)
+    }
+
     /// Recoverable classification: produces class counts (`MSet[k, w]`) while retaining
     /// the exact fibers `π⁻¹(c)` so discarded distinctions stay recoverable.
     pub fn classify_recoverable(&self, mult_width: u32) -> KResult<RecoverableLedger> {
@@ -196,7 +226,7 @@ impl Projection {
                 .ok_or_else(|| super::error::overflow("projection count"))?;
         }
         let mset = MSet::from_counts(counts, mult_width)?;
-        Ok(LossyLedger { projection: self.clone(), counts: mset, dropped })
+        Ok(LossyLedger { domain: self.domain, codomain: self.codomain, counts: mset, dropped })
     }
 }
 
@@ -223,18 +253,31 @@ impl RecoverableLedger {
     }
 }
 
-/// An explicitly lossy abstraction ledger: fibers are dropped, and `dropped` records what was lost.
+/// An explicitly lossy abstraction ledger: fibers and the fine map `π` are dropped,
+/// retaining only domain/codomain sizes, class counts, and the explicit `dropped` record.
+///
+/// ```compile_fail
+/// use granum_kernel::Projection;
+/// let p = Projection::new(2, vec![0, 0, 1, 1]).unwrap();
+/// let ledger = p.classify_lossy(8, "low bit").unwrap();
+/// let _ = ledger.projection(); // error: no method `projection` on `LossyLedger`
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LossyLedger {
-    projection: Projection,
+    domain: usize,
+    codomain: usize,
     counts: MSet,
     dropped: String,
 }
 
 impl LossyLedger {
-    /// The projection `π`.
-    pub fn projection(&self) -> &Projection {
-        &self.projection
+    /// Fine domain size `n`.
+    pub fn domain(&self) -> usize {
+        self.domain
+    }
+    /// Coarse codomain size `k`.
+    pub fn codomain(&self) -> usize {
+        self.codomain
     }
     /// Class counts as `MSet[k, w]`.
     pub fn counts(&self) -> &MSet {

@@ -689,6 +689,62 @@
         }
       }
     }
+    "claim_reject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "expect_error",
+        "inner"
+      ],
+      "properties": {
+        "method": {
+          "const": "reject"
+        },
+        "expect_error": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expect_detail": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expect_counterexample": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "inner": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/claim_symmetry"
+            },
+            {
+              "$ref": "#/$defs/claim_transport"
+            },
+            {
+              "$ref": "#/$defs/claim_abstraction"
+            },
+            {
+              "$ref": "#/$defs/claim_reject"
+            }
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "expect_error": {
+            "const": "CertificateInvalid"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "expect_detail"
+        ]
+      }
+    }
   },
   "description": "Vocabulary for v0.3 symmetry, transport, and abstraction claims. Claims may appear bare or as the 'check' object of a suite entry; a 'reject' wrapper may enclose one of these claims.",
   "oneOf": [
@@ -700,6 +756,9 @@
     },
     {
       "$ref": "#/$defs/claim_abstraction"
+    },
+    {
+      "$ref": "#/$defs/claim_reject"
     },
     {
       "type": "object",
@@ -717,6 +776,9 @@
             },
             {
               "$ref": "#/$defs/claim_abstraction"
+            },
+            {
+              "$ref": "#/$defs/claim_reject"
             }
           ]
         }

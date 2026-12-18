@@ -5075,6 +5075,10 @@
       "vars": [
        "s"
       ],
+      "assumptions_nonneg": [
+       "s",
+       "1 - s"
+      ],
       "claims_nonneg": [
        "4*s*(1-s)"
       ],

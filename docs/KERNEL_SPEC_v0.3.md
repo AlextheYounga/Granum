@@ -1,7 +1,8 @@
 # Kernel Specification v0.3: Explicit Symmetry, Transport, and Finite Abstraction
 
-Status: implemented by `granum_kernel` v0.3. This document summarizes the v0.3
-additions on top of `KERNEL_SPEC_v0.1.1.md` and `KERNEL_SPEC_v0.2_ADDENDUM.md`.
+Status: implemented by `granum_kernel` v0.3.1. This document summarizes the v0.3
+additions and v0.3.1 hardening on top of `KERNEL_SPEC_v0.1.1.md` and
+`KERNEL_SPEC_v0.2_ADDENDUM.md`.
 `schemas/granum_v0.3.schema.json` is authoritative for the JSON field lists of the
 new claim methods; this document is authoritative for their semantics.
 
@@ -46,15 +47,22 @@ default. A homogeneous space is simply a space with one site.
   zero-dependency SHA-256 implementation, so it is stable across runs.
 - `Kind` is `None | Axis(i) | Path | Quad(FormId) | Spread(FormId)`. Site anchors
   are stored separately on each value (`Z::site()`, `QtyRat::site()`).
-- `Pt`: a point at a site with per-axis grains. Coordinates are unkinded.
+  In `v0.3.1`, `Z::with_site`, `Z::with_kind`, `Z::retag_site_and_form`, and
+  `QtyRat::new` are crate-internal (`pub(crate)`), and `QtyRat` omits `PartialEq`
+  in favor of fallible `QtyRat::eq_value`, so sites and kinds are earned solely
+  through sealed operations.
+- `Pt`: a point at a site with per-axis grains. Coordinates are unkinded and
+  must not carry a conflicting site anchor (`UndeclaredSymmetry`).
   `axis(i, a, b)`, `path(a, b)`, and `Form::quad(a, b)` require `a` and `b` at
   the same site (`UndeclaredSymmetry` otherwise). `path` additionally requires one
   uniform axis grain.
 - `Form`: a sealed symmetric integer bilinear form whose nonzero entry `(i, j)`
   carries grain `g_Q / (u_i · u_j)`; zero entries adopt that slot grain.
-  `Form::quad_vec` / `quad` return `Z` with kind `Quad(form.id())`, grain `g_Q`,
-  and the point's site. Unit entries (`-1`, `1`) act through `Z::tern_mul`, so a
-  `BLUE`/`RED`/`GREEN` quadrance of `Z[w]` coordinates keeps width `2w + 3`.
+  `Form::dot_vec` validates coordinate sites and folds products in a balanced
+  binary tree (`clog2(k)` width growth). `Form::quad_vec` / `quad` return `Z`
+  with kind `Quad(form.id())`, grain `g_Q`, and the point's site. Unit entries
+  (`-1`, `1`) act through `Z::tern_mul`, so a `BLUE`/`RED`/`GREEN` quadrance of
+  `Z[w]` coordinates keeps width `2w + 3`.
 
 ## 4. Global precedence
 
@@ -87,24 +95,29 @@ kinded rationals `QtyRat` (so `s_b + s_r` is `KindMismatch`).
   (`sym-transport`), and map stencils bijectively when both ends declare one.
   `holonomy()` requires a closed loop and returns the composed map;
   `is_flat_loop()` is true iff that map is the identity.
-  `transport_quad(q)` retags a quadrance from the start site/form to the end
-  site/form; a wrong site is `UndeclaredSymmetry`, a wrong form is `KindMismatch`.
+  `transport_quad(q)` retags a quadrance from the start site/form/grain to the
+  end site/form; a wrong site is `UndeclaredSymmetry`, a wrong form is
+  `KindMismatch`, and a wrong grain (`!= from_grain`) is `GrainMismatch`.
 
 ## 6. Finite abstraction
 
-- `Plurality`: distinct labeled states. `combine_without_projection` always fails
-  with `UndeclaredAbstraction`.
+- `Plurality`: distinct non-empty labeled states (`Plurality::new` rejects empty,
+  whitespace-only, or duplicate labels as `NotCanonical`).
+  `combine_without_projection` always fails with `UndeclaredAbstraction`.
 - `Projection`: a total map `π : Fin[n] → Fin[k]`, `k ≥ 1`. `Projection::count(n)`
-  is the collapse to one class. `classify_recoverable` keeps counts and exact
-  fibers; `classify_lossy(w, dropped)` keeps counts and a non-empty `dropped`
-  description (empty → `UndeclaredAbstraction`).
+  is the collapse to one class. `Projection::apply_to(&plurality)` groups labels
+  into macro-class fibers. `classify_recoverable` keeps counts and exact fibers;
+  `classify_lossy(w, dropped)` keeps only `domain`, `codomain`, counts, and a
+  non-empty `dropped` description (dropping both fibers and the fine map `π`;
+  empty `dropped` → `UndeclaredAbstraction`).
 - `CongruenceCert::verify(machine, π)`: checks `π(a) = π(b) ⇒ π(δ(a, i)) = π(δ(b, i))`.
   Failure is `CertificateInvalid[congruence]` with deterministic counterexample
   `[rep, disagree, input]`.
 - `NondetQuotient`: exact set-valued quotient transitions for any projection.
-  `observable_interval` returns an `Est[Rat]` whose bound is the interval
-  `[min, max]` of the observable over all microstates in the active fibers; no
-  distribution is assumed.
+  `observable_interval` verifies `active.universe() == projection.codomain()`
+  (`WidthMismatch` otherwise) and returns an `Est[Rat]` whose bound is the
+  interval `[min, max]` of the observable over all microstates in the active
+  fibers; no distribution is assumed.
 - `CoarsenCert::verify(order, π, mode)`: `WeakAcyclic` requires the induced
   quotient relation to be acyclic; `StrongCongruent` additionally requires every
   cross-fiber pair to agree. Failure is `CertificateInvalid[coarsen-order]`.
@@ -124,7 +137,35 @@ kinded rationals `QtyRat` (so `s_b + s_r` is `KindMismatch`).
 | `transport` | `space`, `edges` | `TransportCert`; optional `expect.flat_loop`, `expect.holonomy` |
 | `abstraction` | `target` (`projection` when the target needs one) | congruence, nondet quotient, coarsen order (incl. `volume_only`, `decimate`), `alexandrov_profile`, `vertex_transitive` |
 
-A `reject` wrapper with `expect_error` (and optional `expect_detail`) passes
-iff the inner v0.3 claim raises that error. Unknown fields and malformed
-rationals are `format_error`. Form matrix entries (`form.M`) are grained
-integers.
+A `reject` wrapper with `expect_error` (and required `expect_detail` when
+`expect_error` is `CertificateInvalid`, plus optional `expect_counterexample`)
+follows the v0.2 CLI contract: `verdict` and `tag` report the kernel's ruling on
+the inner claim, and `matches_expected` is `true` iff it matches the expectation.
+v0.3 claims run under v0.2's strict RFC 8259 JSON parser, `no_floats` check,
+closed `expect` objects, and strict `0`/`1` bit matrices. Unknown fields and
+malformed rationals are `format_error`. Form matrix entries (`form.M`) are
+grained integers.
+
+Constrained-domain `method: "sos"` claims accept an optional `assumptions_nonneg`
+list of expressions (default empty); every constraint `g_j` used in
+`certificate.constraints` must come from `assumptions_nonneg`, and denominators
+of `target`, `multiplier`, `multiplier_sos`, `squares`, and `constraints` must
+derive from `nonzero`.
+
+## 8. Explicitly Deferred to v0.4
+
+The following items are consciously deferred to `v0.4` rather than partially
+implemented in `v0.3.1`:
+
+1. **External `estreg` registry file (v0.2 Addendum A3 / A4.7):** `library::estreg`
+   remains a static built-in table in `v0.3.1` (with `Bound::Estimator` sealed via
+   `EstimatorBound` and `RegCert` cryptographically/structurally bound to
+   `(name, params, n, value, h2)` so bounds cannot be forged or transplanted).
+2. **Unifying `library::chromo` onto `Form`/`QtyRat`:** `chromo.rs` retains its
+   standalone `Rat`-based rational geometry helpers for v0.1/v0.2 compatibility in
+   `v0.3.1` (hardened with exact dimension checks and square symmetric matrix
+   validation on `Form::Matrix`).
+3. **Single unified `algebra`/`causal` claim validator:** `v0.3.1` keeps the two
+   runners with strict fail-closed guards in `causal.rs` and tightened semantic
+   routing in `checker/mod.rs`; consolidating them into one validator is scheduled
+   for `v0.4`.

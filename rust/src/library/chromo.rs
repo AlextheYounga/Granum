@@ -73,6 +73,50 @@ fn nonzero<F: ExactField>(x: F, code: ErrorCode, what: &str) -> KResult<NonZero<
     }
 }
 
+fn check_dim<F>(v: &[F], expected: usize, what: &str) -> KResult<()> {
+    if v.len() != expected {
+        return err(
+            ErrorCode::WidthMismatch,
+            format!("{what}: expected vector length {expected}, got {}", v.len()),
+        );
+    }
+    Ok(())
+}
+
+fn check_symmetric_matrix<F: ExactField>(m: &[Vec<F>], dim: usize) -> KResult<()> {
+    if dim == 0 || m.len() != dim {
+        return err(
+            ErrorCode::WidthMismatch,
+            format!("matrix form shape mismatch: expected {dim}x{dim}, got {} rows", m.len()),
+        );
+    }
+    for (i, row) in m.iter().enumerate() {
+        if row.len() != dim {
+            return err(
+                ErrorCode::WidthMismatch,
+                format!("matrix form row {i} length {}, expected {dim}", row.len()),
+            );
+        }
+    }
+    for i in 0..dim {
+        for j in i.saturating_add(1)..dim {
+            let Some(mij) = m.get(i).and_then(|r| r.get(j)) else {
+                return err(ErrorCode::WidthMismatch, "matrix index out of range");
+            };
+            let Some(mji) = m.get(j).and_then(|r| r.get(i)) else {
+                return err(ErrorCode::WidthMismatch, "matrix index out of range");
+            };
+            if !mij.eq_exact(mji) {
+                return err(
+                    ErrorCode::NotCanonical,
+                    format!("matrix form is not symmetric at ({i},{j})"),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `dot_form(u, v)`.
 pub fn dot<F: ExactField>(form: Form<'_, F>, u: &[F], v: &[F]) -> KResult<F> {
     if u.len() != v.len() {
@@ -80,11 +124,24 @@ pub fn dot<F: ExactField>(form: Form<'_, F>, u: &[F], v: &[F]) -> KResult<F> {
     }
     let p = |i: usize, j: usize| -> KResult<F> { at(u, i)?.mul(at(v, j)?) };
     match form {
-        Form::Colour(Colour::B) => p(0, 0)?.add(&p(1, 1)?),
-        Form::Colour(Colour::R) => p(0, 0)?.sub(&p(1, 1)?),
-        Form::Colour(Colour::G) => p(0, 1)?.add(&p(1, 0)?),
-        Form::Colour(Colour::H) => p(0, 0)?.add(&p(1, 1)?)?.sub(&p(2, 2)?),
+        Form::Colour(Colour::B) => {
+            check_dim(u, 2, "dot_b")?;
+            p(0, 0)?.add(&p(1, 1)?)
+        }
+        Form::Colour(Colour::R) => {
+            check_dim(u, 2, "dot_r")?;
+            p(0, 0)?.sub(&p(1, 1)?)
+        }
+        Form::Colour(Colour::G) => {
+            check_dim(u, 2, "dot_g")?;
+            p(0, 1)?.add(&p(1, 0)?)
+        }
+        Form::Colour(Colour::H) => {
+            check_dim(u, 3, "dot_h")?;
+            p(0, 0)?.add(&p(1, 1)?)?.sub(&p(2, 2)?)
+        }
         Form::Matrix(m) => {
+            check_symmetric_matrix(m, u.len())?;
             let mut acc = F::from_int(&ctx(u)?, 0)?;
             for (i, row) in m.iter().enumerate() {
                 for (j, mij) in row.iter().enumerate() {
@@ -156,15 +213,19 @@ pub fn S_h<F: ExactField>(l1: &[F], l2: &[F]) -> KResult<F> {
     spread(Form::Colour(Colour::H), l1, l2, ErrorCode::NullLine)
 }
 
-/// `join(a1, a2)`: the projective cross product `J`.
+/// `join(a1, a2)`: the projective cross product `J` on 3-element projective vectors.
 pub fn join<F: ExactField>(u: &[F], v: &[F]) -> KResult<Vec<F>> {
+    check_dim(u, 3, "join")?;
+    check_dim(v, 3, "join")?;
     let m = |i: usize, j: usize| -> KResult<F> { at(u, i)?.mul(at(v, j)?) };
     let c = |i: usize, j: usize| -> KResult<F> { at(v, i)?.mul(at(u, j)?) };
     Ok(vec![m(1, 2)?.sub(&c(1, 2)?)?, m(2, 0)?.sub(&c(2, 0)?)?, c(0, 1)?.sub(&m(0, 1)?)?])
 }
 
-/// `det2(u, v) = u₀v₁ − u₁v₀`.
+/// `det2(u, v) = u₀v₁ − u₁v₀` on 2-vectors.
 pub fn det2<F: ExactField>(u: &[F], v: &[F]) -> KResult<F> {
+    check_dim(u, 2, "det2")?;
+    check_dim(v, 2, "det2")?;
     at(u, 0)?.mul(at(v, 1)?)?.sub(&at(u, 1)?.mul(at(v, 0)?)?)
 }
 
@@ -172,6 +233,8 @@ pub fn det2<F: ExactField>(u: &[F], v: &[F]) -> KResult<F> {
 /// numerator `(a₁b₂ − a₂b₁)²`; denominator blue `(a₁²+b₁²)(a₂²+b₂²)`,
 /// red `−(a₁²−b₁²)(a₂²−b₂²)`, green `−4a₁a₂b₁b₂`. Zero denominator → `NullLine`.
 pub fn sline<F: ExactField>(colour: Colour, l1: &[F], l2: &[F]) -> KResult<F> {
+    check_dim(l1, 3, "sline")?;
+    check_dim(l2, 3, "sline")?;
     let (a1, b1, a2, b2) = (at(l1, 0)?, at(l1, 1)?, at(l2, 0)?, at(l2, 1)?);
     let det = a1.mul(b2)?.sub(&a2.mul(b1)?)?;
     let det2 = det.mul(&det)?;
