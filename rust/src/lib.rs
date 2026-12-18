@@ -20,6 +20,7 @@
 #![deny(clippy::float_arithmetic)]
 #![deny(missing_docs)]
 
+pub mod checker;
 pub mod format;
 pub mod kernel;
 pub mod library;
@@ -66,6 +67,7 @@ mod source_scan {
         ("library/zmod.rs", include_str!("library/zmod.rs")),
         ("library/orders.rs", include_str!("library/orders.rs")),
         ("library/poly.rs", include_str!("library/poly.rs")),
+        ("library/primes.rs", include_str!("library/primes.rs")),
         ("library/rat.rs", include_str!("library/rat.rs")),
     ];
 

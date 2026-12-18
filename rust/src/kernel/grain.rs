@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use super::error::{overflow, KResult};
+use super::error::{err, overflow, ErrorCode, KResult};
 
 fn gcd(mut a: u64, mut b: u64) -> u64 {
     while b != 0 {
@@ -58,15 +58,21 @@ impl Grain {
         (self.scale_num, self.scale_den)
     }
 
-    /// `g · h`.
+    /// `g · h` (cross-cancels `gcd` before multiplying scales to avoid spurious overflow).
     pub fn mul(&self, other: &Grain) -> KResult<Grain> {
         let mut units = self.units.clone();
         for (u, e) in &other.units {
             let slot = units.entry(u.clone()).or_insert(0);
             *slot = slot.checked_add(*e).ok_or_else(|| overflow("grain exponent"))?;
         }
-        let scale_num = self.scale_num.checked_mul(other.scale_num).ok_or_else(|| overflow("grain scale"))?;
-        let scale_den = self.scale_den.checked_mul(other.scale_den).ok_or_else(|| overflow("grain scale"))?;
+        let g1 = gcd(self.scale_num, other.scale_den).max(1);
+        let g2 = gcd(other.scale_num, self.scale_den).max(1);
+        let sn1 = self.scale_num.checked_div(g1).unwrap_or(self.scale_num);
+        let od1 = other.scale_den.checked_div(g1).unwrap_or(other.scale_den);
+        let on2 = other.scale_num.checked_div(g2).unwrap_or(other.scale_num);
+        let sd2 = self.scale_den.checked_div(g2).unwrap_or(self.scale_den);
+        let scale_num = sn1.checked_mul(on2).ok_or_else(|| overflow("grain scale"))?;
+        let scale_den = sd2.checked_mul(od1).ok_or_else(|| overflow("grain scale"))?;
         Ok(Grain { units, scale_num, scale_den }.normalise())
     }
 
@@ -84,22 +90,28 @@ impl Grain {
         self.mul(&other.inv()?)
     }
 
-    /// `g / d` (finer grain by an integer factor `d ≥ 1`).
+    /// `g / d` (finer grain by an integer factor `d ≥ 1`; `d == 0` is `DivisionByZero`).
     pub fn per(&self, d: u64) -> KResult<Grain> {
         if d == 0 {
-            return Err(overflow("grain scale 1/0"));
+            return err(ErrorCode::DivisionByZero, "grain scale 1/0");
         }
-        let scale_den = self.scale_den.checked_mul(d).ok_or_else(|| overflow("grain scale"))?;
-        Ok(Grain { units: self.units.clone(), scale_num: self.scale_num, scale_den }.normalise())
+        let g = gcd(self.scale_num, d).max(1);
+        let scale_num = self.scale_num.checked_div(g).unwrap_or(self.scale_num);
+        let d_red = d.checked_div(g).unwrap_or(d);
+        let scale_den = self.scale_den.checked_mul(d_red).ok_or_else(|| overflow("grain scale"))?;
+        Ok(Grain { units: self.units.clone(), scale_num, scale_den }.normalise())
     }
 
-    /// `g · m` (coarser grain by an integer factor `m ≥ 1`).
+    /// `g · m` (coarser grain by an integer factor `m ≥ 1`; `m == 0` is `NotInGrain`).
     pub fn times(&self, m: u64) -> KResult<Grain> {
         if m == 0 {
-            return Err(overflow("grain scale 0"));
+            return err(ErrorCode::NotInGrain, "grain scale 0");
         }
-        let scale_num = self.scale_num.checked_mul(m).ok_or_else(|| overflow("grain scale"))?;
-        Ok(Grain { units: self.units.clone(), scale_num, scale_den: self.scale_den }.normalise())
+        let g = gcd(m, self.scale_den).max(1);
+        let m_red = m.checked_div(g).unwrap_or(m);
+        let scale_den = self.scale_den.checked_div(g).unwrap_or(self.scale_den);
+        let scale_num = self.scale_num.checked_mul(m_red).ok_or_else(|| overflow("grain scale"))?;
+        Ok(Grain { units: self.units.clone(), scale_num, scale_den }.normalise())
     }
 }
 
@@ -169,5 +181,19 @@ mod tests {
         assert_eq!(px.per(4).unwrap().to_string(), "px/4");
         assert_eq!(px.per(2).unwrap().inv().unwrap().to_string(), "2·px^-1");
         assert_ne!(Grain::unit("tick"), px);
+    }
+
+    /// Regression: zero scale error codes and cross-cancellation before u64 multiply.
+    #[test]
+    fn zero_scale_errors_and_cross_cancel() {
+        let px = Grain::unit("px");
+        assert_eq!(px.per(0).unwrap_err().code, ErrorCode::DivisionByZero);
+        assert_eq!(px.times(0).unwrap_err().code, ErrorCode::NotInGrain);
+        let big: u64 = 1_000_000_000_000;
+        let a = px.times(big).unwrap();
+        let b = Grain::one().per(big).unwrap();
+        assert_eq!(a.mul(&b).unwrap(), px);
+        assert_eq!(a.per(big).unwrap(), px);
+        assert_eq!(b.times(big).unwrap(), Grain::one());
     }
 }

@@ -1,11 +1,7 @@
 //! Unit checks for the §4.1 closed-object rules and the UL_SPEC=0.2 extras.
 //! One #[test] so the UL_SPEC env var is switched sequentially.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
-mod common;
-use common::*;
-
-/// Tests that switch UL_SPEC hold this lock (the env var is process-wide).
-static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+use ul_kernel::checker::common::*;
 
 fn claim(s: &str) -> Result<(), String> {
     closed_objects(&parse_json(s))
@@ -13,9 +9,9 @@ fn claim(s: &str) -> Result<(), String> {
 
 #[test]
 fn closed_object_rules() {
-    let _g = ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    std::env::remove_var("UL_SPEC");
     let inv = |p: &str| claim(&format!(r#"{{"method":"process","invariant":{{"predicate":{p}}}}}"#));
+    let fz = |c: &str| claim(&format!(r#"{{"method":"identity","certificate":{{"factorization":[{{"of":"x","c":{c},"factors":["x"]}}]}}}}"#));
+    with_spec(SpecMode::V011, || {
     // v0.1.1: predicate parts are lists, holds calls are checked with arguments
     assert!(inv(r#"{"holds":["rel_is_order(R)"]}"#).is_ok());
     assert!(inv(r#"{"holds":"rel_is_order(R)"}"#).is_err());
@@ -29,7 +25,6 @@ fn closed_object_rules() {
     // input_set is the object form only
     assert!(claim(r#"{"input_set":[[0,1]]}"#).is_err());
     // factorization.c: integer or "p/q", never a float (both modes)
-    let fz = |c: &str| claim(&format!(r#"{{"method":"identity","certificate":{{"factorization":[{{"of":"x","c":{c},"factors":["x"]}}]}}}}"#));
     assert!(fz("2").is_ok() && fz(r#""-1/2""#).is_ok());
     assert!(fz("0.5").is_err() && fz("1e3").is_err());
     // v0.1.1: certificate stays open, empty predicate allowed, floats elsewhere not a format error
@@ -38,7 +33,8 @@ fn closed_object_rules() {
     assert!(claim(r#"{"method":"reject","expect_error":"CertificateInvalid","x":1.5}"#).is_ok());
     assert!(v02_envelope(&parse_json(r#"{"id":"A"}"#)).is_ok());
 
-    std::env::set_var("UL_SPEC", "0.2");
+    });
+    with_spec(SpecMode::V02, || {
     assert!(claim(r#"{"method":"identity","certificate":{"note":"x"}}"#).is_err());
     assert!(inv("{}").is_err());
     assert!(fz("2").is_ok());
@@ -93,13 +89,16 @@ fn closed_object_rules() {
     assert!(claim(r#"{"method":"all","checks":[{"method":"compute","let":[["y","gt(1, 0)"]]}]}"#).is_err());
     assert!(claim(r#"{"method":"reject","expect_error":"KindMismatch","expect_detail":"order.R: ge(x) text","inner":{"method":"compute"}}"#).is_ok());
     // 0.2-r1: first-round rules only (no shape rulings)
-    std::env::set_var("UL_SPEC", "0.2-r1");
+    });
+    with_spec(SpecMode::V02R1, || {
     assert!(claim(r#"{"method":"process","invariant":"x"}"#).is_ok());
     assert!(claim(r#"{"vars":["R_prev"]}"#).is_err());
     // ge/gt ruling is UL_SPEC=0.2 only: not a format-layer rule in 0.2-r1 / v0.1.1
     assert!(claim(r#"{"method":"compute","let":[["x","ge(3, 2)"]]}"#).is_ok());
-    std::env::remove_var("UL_SPEC");
-    assert!(claim(r#"{"method":"compute","let":[["x","gt(3, 2)"]]}"#).is_ok());
+    });
+    with_spec(SpecMode::V011, || {
+        assert!(claim(r#"{"method":"compute","let":[["x","gt(3, 2)"]]}"#).is_ok());
+    });
 }
 
 /// v0.2 construct kinds: checked at every layer, innermost first; the detail
@@ -166,8 +165,7 @@ fn certificate_errors_carry_no_path() {
         Err(o) => panic!("expected a kernel error, got {o:?}"),
         Ok(_) => panic!("expected a kernel error, got Ok"),
     };
-    let _g = ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    std::env::set_var("UL_SPEC", "0.2");
+    let (e1, e2, e3, e4, paths, tags) = with_spec(SpecMode::V02, || {
     let bad = r#"{"perm2d":[[0,0],[1,0]]}"#;
     let e1 = err(fill_slot(None, Some(&k(bad)), true, "conv_pair.S"));
     let e2 = err(fill_slot(None, Some(&k(&format!(r#"{{"to_reflexive":{bad}}}"#))), false, "order.R"));
@@ -175,7 +173,8 @@ fn certificate_errors_carry_no_path() {
     let e4 = err(fill_slot(Some(&k("[[0,0],[0,0]]")), None, false, "conv_pair.P"));
     let paths = [&e1, &e2, &e3, &e4].map(|e| (error_path(e), e.detail.contains("construct")));
     let tags = [&e1, &e2, &e3, &e4].map(|e| detail_matches(e.code.detail_tag().unwrap_or("-"), e).is_ok());
-    std::env::remove_var("UL_SPEC");
+    (e1, e2, e3, e4, paths, tags)
+    });
     assert_eq!((e1.code, e2.code), (ErrorCode::CertificateInvalid(CertDetail::Perm), ErrorCode::CertificateInvalid(CertDetail::Perm)));
     assert_eq!((e3.code, e4.code), (ErrorCode::CertificateInvalid(CertDetail::Refl), ErrorCode::CertificateInvalid(CertDetail::Refl)));
     assert!(paths.iter().all(|(p, located)| p.is_none() && !located), "{paths:?}");
@@ -186,7 +185,6 @@ fn certificate_errors_carry_no_path() {
 #[test]
 fn construct_detail_path_compare() {
     use ul_kernel::{CertDetail, ErrorCode, KernelError};
-    let _g = ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // grammar: <path> ": " <text>, segments [A-Za-z][A-Za-z0-9_]*
     assert_eq!(a1_parse("order.R: x"), Some((vec!["order", "R"], "x")));
     assert!(a1_parse("order.R").is_none()); // no ": "
@@ -205,9 +203,9 @@ fn construct_detail_path_compare() {
     }
     let ke = |code, d: &str| KernelError::new(code, d);
     let km = ke(ErrorCode::KindMismatch, "construct.to_strict.arg: takes an Order, got a StrictOrder");
-    std::env::set_var("UL_SPEC", "0.2");
+    let r = with_spec(SpecMode::V02, || {
     let ok = |w: &str, e: &KernelError| detail_matches(w, e).is_ok();
-    let r = [
+    [
         ok("construct.to_strict.arg: takes an Order, got a StrictOrder", &km), // RJ-50
         ok("construct.to_strict.arg: other text", &km),
         !ok("order.R.construct.to_strict.arg: x", &km), // no re-rooting
@@ -230,8 +228,8 @@ fn construct_detail_path_compare() {
         !ok("undetermined", &ke(ErrorCode::EstimateAsExact(None), "u")),
         // a measure-kind KindMismatch has no A1 path
         !ok("order.R: x", &ke(ErrorCode::KindMismatch, "Axis vs Path")),
-    ];
-    std::env::remove_var("UL_SPEC");
+    ]
+    });
     for (i, b) in r.iter().enumerate() {
         assert!(*b, "case {i}");
     }

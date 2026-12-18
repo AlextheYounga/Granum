@@ -87,3 +87,10 @@ This is an early v0.2 reference kernel prototype, not yet a finished programming
     ├── wildberger_suite.json               # Algebra & rational geometry conformance suite
     └── causal_sets/causal_set_suite.json   # Finite orders & causal-set conformance suite
 ```
+
+### Trusted Computing Base (v0.2)
+
+- Core kernel primitives (`rust/src/kernel/`): ~3,145 lines
+- Arithmetic & certificate library (`rust/src/library/`): ~3,358 lines
+- Unified JSON claim checker & CLI (`rust/src/checker/`, `rust/src/format.rs`, `rust/src/lib.rs`, `rust/src/bin/ul_check.rs`): ~5,763 lines
+- **Total end-to-end `ul_check` TCB:** ~12,266 lines of zero-dependency, `#![forbid(unsafe_code)]`, float-free Rust (target architecture: sub-3,000-line uniform trusted kernel).

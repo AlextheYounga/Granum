@@ -9,5 +9,6 @@ pub mod growth;
 pub mod mpoly;
 pub mod orders;
 pub mod poly;
+pub mod primes;
 pub mod rat;
 pub mod zmod;

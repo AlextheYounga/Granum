@@ -160,8 +160,163 @@ impl P<'_> {
     }
 }
 
+impl P<'_> {
+    pub fn try_val(&mut self) -> Result<J, String> {
+        self.ws();
+        let b = *self.s.get(self.i).ok_or_else(|| "unexpected end of JSON input".to_string())?;
+        match b {
+            b'{' => {
+                self.i += 1;
+                let mut kv = Vec::new();
+                let mut first = true;
+                loop {
+                    self.ws();
+                    let next = *self.s.get(self.i).ok_or_else(|| "unterminated JSON object".to_string())?;
+                    if next == b'}' {
+                        self.i += 1;
+                        break;
+                    }
+                    if !first {
+                        if next != b',' {
+                            return Err("expected ',' or '}' in JSON object".into());
+                        }
+                        self.i += 1;
+                        self.ws();
+                    }
+                    first = false;
+                    let J::Str(k) = self.try_val()? else {
+                        return Err("JSON object key must be a string".into());
+                    };
+                    self.ws();
+                    if self.s.get(self.i) != Some(&b':') {
+                        return Err("expected ':' after JSON object key".into());
+                    }
+                    self.i += 1;
+                    let v = self.try_val()?;
+                    kv.push((k, v));
+                }
+                Ok(J::Obj(kv))
+            }
+            b'[' => {
+                self.i += 1;
+                let mut a = Vec::new();
+                let mut first = true;
+                loop {
+                    self.ws();
+                    let next = *self.s.get(self.i).ok_or_else(|| "unterminated JSON array".to_string())?;
+                    if next == b']' {
+                        self.i += 1;
+                        break;
+                    }
+                    if !first {
+                        if next != b',' {
+                            return Err("expected ',' or ']' in JSON array".into());
+                        }
+                        self.i += 1;
+                        self.ws();
+                    }
+                    first = false;
+                    a.push(self.try_val()?);
+                }
+                Ok(J::Arr(a))
+            }
+            b'"' => {
+                self.i += 1;
+                let mut out = Vec::new();
+                loop {
+                    let ch = *self.s.get(self.i).ok_or_else(|| "unterminated JSON string".to_string())?;
+                    if ch == b'"' {
+                        self.i += 1;
+                        break;
+                    }
+                    if ch == b'\\' {
+                        self.i += 1;
+                        let esc = *self.s.get(self.i).ok_or_else(|| "unterminated JSON escape".to_string())?;
+                        match esc {
+                            b'n' => out.push(b'\n'),
+                            b'r' => out.push(b'\r'),
+                            b't' => out.push(b'\t'),
+                            b'"' => out.push(b'"'),
+                            b'\\' => out.push(b'\\'),
+                            b'/' => out.push(b'/'),
+                            b'b' => out.push(0x08),
+                            b'f' => out.push(0x0c),
+                            b'u' => {
+                                let hex_bytes = self
+                                    .s
+                                    .get(self.i + 1..self.i + 5)
+                                    .ok_or_else(|| "truncated \\u escape in JSON string".to_string())?;
+                                let h = std::str::from_utf8(hex_bytes).map_err(|_| "invalid UTF-8 in \\u escape".to_string())?;
+                                let code = u32::from_str_radix(h, 16).map_err(|_| format!("invalid hex in \\u escape: {h}"))?;
+                                let c = char::from_u32(code).unwrap_or('?');
+                                let mut buf = [0u8; 4];
+                                out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+                                self.i += 4;
+                            }
+                            other => return Err(format!("invalid JSON escape: \\{}", other as char)),
+                        }
+                    } else if ch < 0x20 {
+                        return Err("unescaped control character in JSON string".into());
+                    } else {
+                        out.push(ch);
+                    }
+                    self.i += 1;
+                }
+                String::from_utf8(out).map(J::Str).map_err(|_| "invalid UTF-8 in JSON string".to_string())
+            }
+            b't' => {
+                if self.s.get(self.i..self.i + 4) == Some(b"true") {
+                    self.i += 4;
+                    Ok(J::Bool(true))
+                } else {
+                    Err("invalid JSON token starting with 't'".into())
+                }
+            }
+            b'f' => {
+                if self.s.get(self.i..self.i + 5) == Some(b"false") {
+                    self.i += 5;
+                    Ok(J::Bool(false))
+                } else {
+                    Err("invalid JSON token starting with 'f'".into())
+                }
+            }
+            b'n' => {
+                if self.s.get(self.i..self.i + 4) == Some(b"null") {
+                    self.i += 4;
+                    Ok(J::Null)
+                } else {
+                    Err("invalid JSON token starting with 'n'".into())
+                }
+            }
+            b'-' | b'0'..=b'9' => {
+                let st = self.i;
+                while self.i < self.s.len() && matches!(self.s[self.i], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') {
+                    self.i += 1;
+                }
+                let raw = std::str::from_utf8(&self.s[st..self.i]).map_err(|_| "invalid number".to_string())?;
+                if raw == "-" || raw.is_empty() {
+                    return Err(format!("invalid JSON number: {raw:?}"));
+                }
+                Ok(J::Num(raw.to_string()))
+            }
+            other => Err(format!("unexpected JSON byte {:?}", other as char)),
+        }
+    }
+}
+
+/// Non-panicking strict JSON parser: refuses syntax errors and trailing non-whitespace.
+pub fn parse_json_strict(s: &str) -> Result<J, String> {
+    let mut p = P { s: s.as_bytes(), i: 0 };
+    let v = p.try_val()?;
+    p.ws();
+    if p.i < p.s.len() {
+        return Err("trailing characters after the JSON value".into());
+    }
+    Ok(v)
+}
+
 pub fn parse_json(s: &str) -> J {
-    P { s: s.as_bytes(), i: 0 }.val()
+    parse_json_strict(s).expect("valid json")
 }
 
 // ----------------------------------------------------------------------------- expressions
@@ -346,27 +501,69 @@ pub fn parse_expr(src: &str) -> Result<E, String> {
 
 /// Which spec the runner is pinned to: `UL_SPEC=0.1` for the frozen v0.1 run,
 /// otherwise v0.1.1.
-#[allow(dead_code)]
-pub fn spec_v011() -> bool {
-    std::env::var("UL_SPEC").map_or(true, |v| v != "0.1")
+/// Spec version selector for the checker.
+///
+/// Preferred over mutating `UL_SPEC` in the process environment: safe under
+/// `#![forbid(unsafe_code)]`, Rust 2024, and parallel test execution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpecMode {
+    V01,
+    V011,
+    V02R1,
+    V02,
 }
 
-/// `UL_SPEC=0.2`: v0.1.1 plus the v0.2-only rules (closed
-/// `certificate`, required `kind`, required `expect_detail`, name lexical rule
-/// and reserved names, JSON floats are format errors everywhere).
+std::thread_local! {
+    static SPEC_OVERRIDE: std::cell::Cell<Option<SpecMode>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` with a thread-local spec mode override, restoring the previous value
+/// even if `f` unwinds.
+pub fn with_spec<R>(mode: SpecMode, f: impl FnOnce() -> R) -> R {
+    struct Guard(Option<SpecMode>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            SPEC_OVERRIDE.with(|c| c.set(self.0));
+        }
+    }
+    let prev = SPEC_OVERRIDE.with(|c| c.replace(Some(mode)));
+    let _guard = Guard(prev);
+    f()
+}
+
+fn active_spec() -> SpecMode {
+    if let Some(m) = SPEC_OVERRIDE.with(|c| c.get()) {
+        return m;
+    }
+    match std::env::var("UL_SPEC").ok().as_deref() {
+        Some("0.1") => SpecMode::V01,
+        Some("0.2-r1") => SpecMode::V02R1,
+        Some("0.2") => SpecMode::V02,
+        _ => SpecMode::V011,
+    }
+}
+
+#[allow(dead_code)]
+pub fn spec_v011() -> bool {
+    active_spec() != SpecMode::V01
+}
+
+/// `UL_SPEC=0.2`: v0.1.1 plus the v0.2-only rules (closed `certificate`,
+/// required `kind`, required `expect_detail`, name lexical rule and reserved
+/// names, JSON floats are format errors everywhere).
 #[allow(dead_code)]
 pub fn spec_v02() -> bool {
-    std::env::var("UL_SPEC").is_ok_and(|v| v == "0.2" || v == "0.2-r1")
+    matches!(active_spec(), SpecMode::V02 | SpecMode::V02R1)
 }
 
 /// `UL_SPEC=0.2` (but not `0.2-r1`): also the final v0.2 shape rulings
 /// (order/conv_pair `construct`, reserved slot names, `order.expect`,
 /// invariant lists of inline objects, `source` objects, `step {map}`).
 /// `0.2-r1` keeps only the first-round v0.2 rules, so the v0.1.1 r2 suites can
-/// still be run under them (run (d)).
+/// still be run under them.
 #[allow(dead_code)]
 pub fn spec_v02_shapes() -> bool {
-    std::env::var("UL_SPEC").is_ok_and(|v| v == "0.2")
+    active_spec() == SpecMode::V02
 }
 
 /// Is this JSON number a float (has a fraction or exponent)?
@@ -579,7 +776,7 @@ pub fn closed_objects(c: &J) -> Result<(), String> {
                     return Err("factorization item needs 'factors'".into());
                 }
                 match f.get("c") {
-                    // Items are closed with integer entries, so a float is a format error (both modes)
+                    // the kernel ruling: items are closed with integer entries, so a float is a format error (both modes)
                     Some(k) if !int_or_ratio(k) => return Err(format!("factorization.c must be an integer or \"p/q\", got {k:?}")),
                     None if spec_v02() => return Err("factorization item needs 'c' (v0.2)".into()),
                     _ => {}
@@ -787,7 +984,7 @@ fn construct_expr(k: &J, at: &str) -> Result<(), String> {
             _ => Err(format!("{at}.perm2d must be [sigma, tau] (two integer lists)")),
         },
         "rule" => {
-            // Causal-set constructor registry {name: rel | refl_rel | refl_closure, n, pairs}
+            // the causal-set registry {name: rel | refl_rel | refl_closure, n, pairs}
             only(v, &["name", "n", "pairs"], &format!("{at}.rule"))?;
             let name = v.get("name").map_or("", J::str);
             if !CONSTRUCT_RULES.contains(&name) {
@@ -903,7 +1100,7 @@ pub fn source_objects(src: Option<&J>) -> Result<(), String> {
 
 // ----------------------------------------------------------------------------- v0.2 construct kinds
 
-/// `construct.rule` registry (causal-set constructors): each builds an
+/// `construct.rule` registry (the causal-set suite, CAUSAL_NOTES `construct_rule`): each builds an
 /// unsealed Rel `{name, n, pairs}`; the slot's certificate seals it.
 pub const CONSTRUCT_RULES: [&str; 3] = ["rel", "refl_rel", "refl_closure"];
 
@@ -924,7 +1121,7 @@ pub enum CKind {
 #[derive(Debug)]
 pub enum ConstructErr {
     /// KindMismatch, detail names the failing layer (path).
-    Kind(ul_kernel::KernelError),
+    Kind(crate::KernelError),
     /// a rule outside the registry (normally refused earlier by the format check).
     Rule,
 }
@@ -938,8 +1135,8 @@ fn kind_name(k: CKind) -> &'static str {
 }
 
 fn kind_mismatch(path: &str, want: CKind, got: CKind) -> ConstructErr {
-    ConstructErr::Kind(ul_kernel::KernelError::new(
-        ul_kernel::ErrorCode::KindMismatch,
+    ConstructErr::Kind(crate::KernelError::new(
+        crate::ErrorCode::KindMismatch,
         format!("{path}: takes {}, got {}", kind_name(want), kind_name(got)),
     ))
 }
@@ -985,21 +1182,21 @@ pub fn slot_kind(k: &J, path: &str, slot: &str, strict: bool) -> Result<(), Cons
 #[allow(dead_code)]
 pub enum Built {
     /// unsealed relation
-    Rel(ul_kernel::Rel),
+    Rel(crate::Rel),
     /// reflexive order
-    Order(ul_kernel::Order),
+    Order(crate::Order),
     /// strict order
-    Strict(ul_kernel::StrictOrder),
+    Strict(crate::StrictOrder),
 }
 
-fn kind_err(m: &str) -> ul_kernel::KernelError {
-    ul_kernel::KernelError::new(ul_kernel::ErrorCode::KindMismatch, m.to_string())
+fn kind_err(m: &str) -> crate::KernelError {
+    crate::KernelError::new(crate::ErrorCode::KindMismatch, m.to_string())
 }
 
 /// Prefix a KindMismatch raised at `path` with its A1 path (`<path>: <text>`),
 /// unless an inner layer already located it. (A4.6, corrected: in v0.2 only
 /// KindMismatch carries a path.)
-fn located(path: &str, mut e: ul_kernel::KernelError) -> ul_kernel::KernelError {
+fn located(path: &str, mut e: crate::KernelError) -> crate::KernelError {
     if a1_parse(&e.detail).is_none() {
         e.detail = format!("{path}: {}", e.detail);
     }
@@ -1024,8 +1221,8 @@ pub fn construct_root(slot: &str) -> String {
 /// Only a KindMismatch carries a path (`<path>.to_strict.arg…`); other errors
 /// (CertificateInvalid[perm], …) keep the bare spec 4.2 tag and their text (A4.6).
 #[allow(dead_code)]
-pub fn construct_build(k: &J, path: &str) -> ul_kernel::KResult<Built> {
-    use ul_kernel::{Order2D, Perm, Rel};
+pub fn construct_build(k: &J, path: &str) -> crate::KResult<Built> {
+    use crate::{Order2D, Perm, Rel};
     let ints = |j: &J| -> Vec<usize> { j.arr().iter().map(|x| x.int().and_then(|v| usize::try_from(v).ok()).unwrap_or(usize::MAX)).collect() };
     if let Some(pp) = k.get("perm2d") {
         let v: Vec<Vec<usize>> = pp.arr().iter().map(ints).collect();
@@ -1035,7 +1232,7 @@ pub fn construct_build(k: &J, path: &str) -> ul_kernel::KResult<Built> {
     if let Some(r) = k.get("rule") {
         let name = r.get("name").map_or("", J::str);
         let n = r.get("n").and_then(J::int).and_then(|v| usize::try_from(v).ok()).unwrap_or(0);
-        // Causal-set registry rules are unkinded: a raw Rel[n], sealed by the outer layer's certificate
+        // the causal-set suite registry rules are unkinded: a raw Rel[n], sealed by the outer layer's certificate
         let mut rel = if name == "rel" { Rel::empty(n) } else { Rel::identity(n) };
         for p in r.get("pairs").map(J::arr).unwrap_or(&[]) {
             let xy = ints(p);
@@ -1064,13 +1261,13 @@ pub fn construct_build(k: &J, path: &str) -> ul_kernel::KResult<Built> {
 #[allow(dead_code)]
 pub enum Sealed {
     /// reflexive slot
-    Order(ul_kernel::Order),
+    Order(crate::Order),
     /// strict slot
-    Strict(ul_kernel::StrictOrder),
+    Strict(crate::StrictOrder),
 }
 
-fn bit_matrix(m: &J) -> ul_kernel::KResult<ul_kernel::Rel> {
-    ul_kernel::Rel::from_matrix(&m.arr().iter().map(|r| r.arr().iter().map(|x| x.int() == Some(1)).collect()).collect::<Vec<_>>())
+fn bit_matrix(m: &J) -> crate::KResult<crate::Rel> {
+    crate::Rel::from_matrix(&m.arr().iter().map(|r| r.arr().iter().map(|x| x.int() == Some(1)).collect()).collect::<Vec<_>>())
 }
 
 /// Fill a v0.2 slot (`slot` = its A1 path, e.g. `order.R`) from its literal bit
@@ -1091,7 +1288,7 @@ pub fn fill_slot(lit: Option<&J>, k: Option<&J>, strict: bool, slot: &str) -> Re
         },
         (None, None) => return Err(SlotErr::Format(format!("'{slot}' or construct is required"))),
     };
-    Ok(if strict { Sealed::Strict(ul_kernel::StrictOrder::strict_order(rel)?) } else { Sealed::Order(ul_kernel::Order::order(rel)?) })
+    Ok(if strict { Sealed::Strict(crate::StrictOrder::strict_order(rel)?) } else { Sealed::Order(crate::Order::order(rel)?) })
 }
 
 /// Kind check of one slot only (no building), so a claim can check the kinds of
@@ -1112,15 +1309,15 @@ pub fn precheck_slot(lit: Option<&J>, k: Option<&J>, strict: bool, slot: &str) -
 #[derive(Debug)]
 pub enum SlotErr {
     /// a kernel error (KindMismatch, CertificateInvalid, ...)
-    Kernel(ul_kernel::KernelError),
+    Kernel(crate::KernelError),
     /// not implemented
     Unsupported(String),
     /// malformed
     Format(String),
 }
 
-impl From<ul_kernel::KernelError> for SlotErr {
-    fn from(e: ul_kernel::KernelError) -> Self {
+impl From<crate::KernelError> for SlotErr {
+    fn from(e: crate::KernelError) -> Self {
         SlotErr::Kernel(e)
     }
 }
@@ -1168,8 +1365,8 @@ pub fn is_layer_path(segs: &[&str]) -> bool {
 /// The A1 path a kernel error carries (UL_SPEC=0.2): only a KindMismatch whose
 /// detail parses in the A1 grammar with a `constructor_layer` path (A4.6).
 #[allow(dead_code)]
-pub fn error_path(e: &ul_kernel::KernelError) -> Option<Vec<String>> {
-    if !spec_v02_shapes() || e.code != ul_kernel::ErrorCode::KindMismatch {
+pub fn error_path(e: &crate::KernelError) -> Option<Vec<String>> {
+    if !spec_v02_shapes() || e.code != crate::ErrorCode::KindMismatch {
         return None;
     }
     let (segs, _) = a1_parse(&e.detail)?;
@@ -1183,8 +1380,8 @@ pub fn error_path(e: &ul_kernel::KernelError) -> Option<Vec<String>> {
 /// (CertificateInvalid, EstimateAsExact, …) and in legacy modes, the bare
 /// spec 4.2 detail tag is compared (`perm`, `trans`, `undetermined`, …).
 #[allow(dead_code)]
-pub fn detail_matches(want: &str, e: &ul_kernel::KernelError) -> Result<(), String> {
-    if spec_v02_shapes() && e.code == ul_kernel::ErrorCode::KindMismatch {
+pub fn detail_matches(want: &str, e: &crate::KernelError) -> Result<(), String> {
+    if spec_v02_shapes() && e.code == crate::ErrorCode::KindMismatch {
         if let Some((segs, _)) = a1_parse(want) {
             return match error_path(e) {
                 Some(got) if got.iter().map(String::as_str).eq(segs.iter().copied()) => Ok(()),

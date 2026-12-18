@@ -10,7 +10,7 @@
 
 use super::error::{err, ErrorCode, KResult};
 use super::finset::{size_err, wide};
-use super::grain::Kind;
+use super::grain::{Grain, Kind};
 use super::scalar::{clog2, Z};
 
 /// A point `Pt[n, Z[w]@u]` is a slice of coordinates.
@@ -23,9 +23,31 @@ fn coord(p: &Pt, i: usize) -> KResult<&Z> {
     }
 }
 
+/// Every coordinate of a point must be unkinded (`Kind::None`) and share one
+/// uniform grain `u` (spec §3.2: `Pt[n, Z[w]@u]`). Kind is checked before grain.
+fn check_coord(z: &Z, expected_grain: &Grain) -> KResult<()> {
+    if z.kind() != Kind::None {
+        return err(
+            ErrorCode::KindMismatch,
+            format!("point coordinate must be unkinded, got {:?}", z.kind()),
+        );
+    }
+    if z.grain() != expected_grain {
+        return err(
+            ErrorCode::GrainMismatch,
+            format!("mixed coordinate grains {} and {}", expected_grain, z.grain()),
+        );
+    }
+    Ok(())
+}
+
 /// `axis_i(A, B) : Len<axis>[w+1]@u` — signed step count along axis `i`.
 pub fn axis(i: usize, a: &Pt, b: &Pt) -> KResult<Z> {
-    Ok(coord(b, i)?.sub(coord(a, i)?)?.with_kind(Kind::Axis))
+    let ca = coord(a, i)?;
+    let cb = coord(b, i)?;
+    check_coord(ca, ca.grain())?;
+    check_coord(cb, ca.grain())?;
+    Ok(cb.sub(ca)?.with_kind(Kind::Axis))
 }
 
 /// `path(A, B) : Len<path>[w+1+clog2 n]@u` — taxicab count `Σ|dᵢ|`.
@@ -34,23 +56,37 @@ pub fn path(a: &Pt, b: &Pt) -> KResult<Z> {
         return size_err(a.len(), b.len());
     }
     let first = coord(a, 0)?;
+    let u = first.grain();
     let mut w = 0u32;
     let mut total: i128 = 0;
     for (x, y) in a.iter().zip(b) {
-        let d = y.sub(x)?; // checks grains
+        check_coord(x, u)?;
+        check_coord(y, u)?;
+        let d = y.sub(x)?;
         w = w.max(d.width());
-        total = total.checked_add(d.value().checked_abs().unwrap_or(i128::MAX)).ok_or_else(|| super::error::overflow("path"))?;
+        total = total
+            .checked_add(d.value().checked_abs().unwrap_or(i128::MAX))
+            .ok_or_else(|| super::error::overflow("path"))?;
     }
     let w = w.saturating_add(clog2(wide(a.len())));
     // Σ of n terms each < 2^(w_d − 1) fits Z[w_d + clog2 n].
-    Ok(Z::new(total, w, first.grain().clone())?.with_kind(Kind::Path))
+    Ok(Z::new(total, w, u.clone())?.with_kind(Kind::Path))
 }
 
 fn d2(a: &Pt, b: &Pt) -> KResult<(Z, Z)> {
     if a.len() != 2 || b.len() != 2 {
         return err(ErrorCode::WidthMismatch, "quadrances need Pt[2, …]");
     }
-    Ok((coord(b, 0)?.sub(coord(a, 0)?)?, coord(b, 1)?.sub(coord(a, 1)?)?))
+    let a0 = coord(a, 0)?;
+    let a1 = coord(a, 1)?;
+    let b0 = coord(b, 0)?;
+    let b1 = coord(b, 1)?;
+    let u = a0.grain();
+    check_coord(a0, u)?;
+    check_coord(a1, u)?;
+    check_coord(b0, u)?;
+    check_coord(b1, u)?;
+    Ok((b0.sub(a0)?, b1.sub(a1)?))
 }
 
 /// `Q_b(A, B) = dx² + dy² : Len<quad_b>[2w+3]@u²`.
@@ -122,5 +158,26 @@ mod tests {
             let rhs = r.mul(&r).unwrap().add(&g.mul(&g).unwrap()).unwrap();
             assert!(b.mul(&b).unwrap().eq_value(&rhs).unwrap());
         }
+    }
+
+    /// Regression: mixed coordinate grains and pre-kinded coordinates are rejected.
+    #[test]
+    fn rejects_mixed_coordinate_grains_and_prekinded_coords() {
+        let px = Grain::unit("px");
+        let tick = Grain::unit("tick");
+        let a = vec![Z::new(0, 8, px.clone()).unwrap(), Z::new(0, 8, tick.clone()).unwrap()];
+        let b = vec![Z::new(1, 8, px.clone()).unwrap(), Z::new(1, 8, tick).unwrap()];
+        assert_eq!(path(&a, &b).unwrap_err().code, ErrorCode::GrainMismatch);
+        assert_eq!(Q_g(&a, &b).unwrap_err().code, ErrorCode::GrainMismatch);
+        assert_eq!(Q_b(&a, &b).unwrap_err().code, ErrorCode::GrainMismatch);
+        assert_eq!(Q_r(&a, &b).unwrap_err().code, ErrorCode::GrainMismatch);
+
+        let ka = vec![Z::new(0, 8, px.clone()).unwrap().with_kind(Kind::Axis), Z::new(0, 8, px.clone()).unwrap()];
+        let kb = vec![Z::new(1, 8, px.clone()).unwrap().with_kind(Kind::Axis), Z::new(1, 8, px).unwrap()];
+        assert_eq!(axis(0, &ka, &kb).unwrap_err().code, ErrorCode::KindMismatch);
+        assert_eq!(path(&ka, &kb).unwrap_err().code, ErrorCode::KindMismatch);
+        assert_eq!(Q_g(&ka, &kb).unwrap_err().code, ErrorCode::KindMismatch);
+        assert_eq!(Q_b(&ka, &kb).unwrap_err().code, ErrorCode::KindMismatch);
+        assert_eq!(Q_r(&ka, &kb).unwrap_err().code, ErrorCode::KindMismatch);
     }
 }

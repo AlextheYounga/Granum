@@ -79,15 +79,18 @@ impl MSet {
         }
     }
 
-    /// `size : Count[w + clog2 n]` (exact by the width rule).
+    /// `size : Count[w + clog2 n]` (exact by the width rule; syntactic width > `MAX_WIDTH` is `Overflow`).
     pub fn size(&self) -> KResult<N> {
         let total = self
             .counts
             .iter()
             .try_fold(0u128, |a, &c| a.checked_add(c))
             .ok_or_else(|| super::error::overflow("multiset size"))?;
-        let w = self.w.saturating_add(clog2(wide(self.counts.len()))).clamp(1, MAX_WIDTH);
-        N::count(total, w)
+        let w = self.w.saturating_add(clog2(wide(self.counts.len())));
+        if w > MAX_WIDTH {
+            return err(ErrorCode::Overflow, format!("multiset size width {w} exceeds {MAX_WIDTH}"));
+        }
+        N::count(total, w.max(1))
     }
 
     fn same(&self, o: &MSet) -> KResult<()> {
@@ -165,5 +168,13 @@ mod tests {
         assert!(a.intersection(&b).unwrap().is_submultiset(&a).unwrap());
         assert_eq!(a.support().iter().collect::<Vec<_>>(), vec![0, 2]);
         assert_eq!(MSet::from_counts(vec![8], 3).unwrap_err().code, ErrorCode::Overflow);
+    }
+
+    /// Regression: syntactic width overflow in MSet::size is Overflow, never silently clamped.
+    #[test]
+    fn size_width_overflow_not_clamped() {
+        let m = MSet::empty(Fin::new(4), 127).unwrap();
+        // Spec-derived width is 127 + clog2(4) = 129 > MAX_WIDTH (128).
+        assert_eq!(m.size().unwrap_err().code, ErrorCode::Overflow);
     }
 }
